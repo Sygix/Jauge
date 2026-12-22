@@ -25,7 +25,7 @@ UI languages: English (fallback), French, German, Spanish and Italian; follows t
 ## CLI (`cli/`)
 - Quota readers and threshold decisions are shared (`limits.mjs`, `policy.mjs`); each client only has a thin integration: `hooks/` for Claude Code, `index.js` for OpenCode, `jauge.mjs` for the command and the Codex launcher
 - No comments in code
-- A counter that cannot be read must block, never silently allow
+- A counter that cannot be read must block, unless a reading under five minutes old can stand in for it
 - Checks: `node --test`, and `claude plugin validate .` from the repository root
 - User-facing change: bump `version` in both `.claude-plugin/plugin.json` and `package.json`, and keep the "Instructions for agents" section of `cli/README.md` accurate
 

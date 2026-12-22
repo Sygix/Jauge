@@ -95,7 +95,7 @@ export default Plugin.define({
       try {
         return assess(await inFlight.get(key), policy);
       } catch (error) {
-        return { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable };
+        return { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error) };
       }
     }
 

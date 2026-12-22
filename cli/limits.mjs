@@ -1,7 +1,9 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -12,10 +14,38 @@ const signOff = "Arrête le travail maintenant. N'utilise plus d'outil et ne lan
 const localCodex = fileURLToPath(new URL("./node_modules/.bin/codex", import.meta.url));
 export const codexCommand = existsSync(localCodex) ? localCodex : "codex";
 
+const maxStaleMs = 5 * 60_000;
+
 export class GuardError extends Error {}
 
-export async function claudeUsage(configDir) {
-  const { stdout } = await exec("claude", [
+export async function withRecentFallback(name, read) {
+  const directory = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "jauge");
+  const file = join(directory, `${createHash("sha256").update(name).digest("hex").slice(0, 16)}.json`);
+  try {
+    const usage = await read();
+    const temporary = `${file}.${process.pid}.${Date.now()}`;
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+      .then(() => writeFile(temporary, JSON.stringify({ readAt: Date.now(), usage }), { mode: 0o600 }))
+      .then(() => rename(temporary, file))
+      .catch(() => {});
+    return usage;
+  } catch (error) {
+    if (error instanceof GuardError) throw error;
+    const saved = await readFile(file, "utf8").then(JSON.parse).catch(() => null);
+    const age = Date.now() - saved?.readAt;
+    if (!(age >= 0 && age <= maxStaleMs)) throw error;
+    return { ...saved.usage, staleSeconds: Math.round(age / 1000) };
+  }
+}
+
+export function claudeUsage(configDir) {
+  const account = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? "";
+  return withRecentFallback(`claude:${account}`, () =>
+    readClaude(configDir).catch(() => readClaude(configDir)));
+}
+
+async function readClaude(configDir) {
+  const reading = exec("claude", [
     "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
     "--setting-sources", "", "--strict-mcp-config",
     "--settings", '{"disableAllHooks":true,"fastMode":false}',
@@ -23,9 +53,12 @@ export async function claudeUsage(configDir) {
   ], {
     cwd: tmpdir(),
     env: { ...process.env, ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}) },
-    timeout: 22_000,
+    timeout: 10_000,
     maxBuffer: 2 * 1024 * 1024,
   });
+  reading.child.stdin.on("error", () => {});
+  reading.child.stdin.end();
+  const { stdout } = await reading;
   const records = stdout.trim().split("\n").map(line => JSON.parse(line));
   const result = records.findLast(record => record.type === "result");
   const report = records.find(record => record.usage_report)?.usage_report.rate_limits;
@@ -42,7 +75,11 @@ export async function claudeUsage(configDir) {
   };
 }
 
-export async function codexUsage() {
+export function codexUsage() {
+  return withRecentFallback("codex", readCodex);
+}
+
+async function readCodex() {
   const child = spawn(codexCommand, ["app-server", "--listen", "stdio://"], {
     cwd: tmpdir(),
     stdio: ["pipe", "pipe", "ignore"],
@@ -52,7 +89,7 @@ export async function codexUsage() {
   let accountTag;
   try {
     const snapshot = await new Promise((resolve, reject) => {
-      deadline = setTimeout(() => reject(new Error("Codex n'a pas répondu.")), 12_000);
+      deadline = setTimeout(() => reject(Object.assign(new Error("Codex n'a pas répondu."), { killed: true })), 12_000);
       child.once("error", reject);
       child.once("exit", () => reject(new Error("Codex app-server s'est arrêté.")));
       child.stdin.on("error", reject);
@@ -119,7 +156,14 @@ export function assess(usage, policy) {
     }
   }
   const near = readings.find(({ used, limit }) => used >= limit - policy.margin);
-  return near ? { warning: `Jauge : ${near.label} à ${near.used} %, arrêt à ${near.limit} %. ${signOff}` } : {};
+  if (near) return { warning: `Jauge : ${near.label} à ${near.used} %, arrêt à ${near.limit} %. ${signOff}` };
+  return usage.staleSeconds === undefined ? {}
+    : { notice: `Jauge : quotas illisibles pour l'instant, dernière lecture il y a ${usage.staleSeconds} s utilisée.` };
 }
 
-export const unavailable = "Jauge : impossible de vérifier les quotas. Aucun nouveau travail autorisé.";
+export function unavailable(error) {
+  const cause = error.killed ? "délai dépassé"
+    : error.code === "ENOENT" ? "commande claude ou codex introuvable"
+    : "réponse inattendue";
+  return `Jauge : impossible de vérifier les quotas (${cause}). Aucun nouveau travail autorisé. Réessaie dans un instant ou désactive la jauge.`;
+}

@@ -20,7 +20,7 @@ async function hook(policy, client) {
   try {
     verdict = assess(await (client === "codex" ? codexUsage() : claudeUsage()), policy);
   } catch (error) {
-    verdict = { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable };
+    verdict = { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error) };
   }
   if (client === "codex" && event === "PostToolUse") {
     const notice = verdict.warning ?? verdict.stop;
@@ -48,6 +48,8 @@ async function hook(policy, client) {
       systemMessage: verdict.warning,
       hookSpecificOutput: { hookEventName: event, additionalContext: verdict.warning },
     }));
+  } else if (verdict.notice) {
+    console.log(JSON.stringify({ systemMessage: verdict.notice }));
   }
 }
 
@@ -116,6 +118,6 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error(error.code ? unavailable : `Jauge : ${error.message}`);
+  console.error(error.code || error.killed ? unavailable(error) : `Jauge : ${error.message}`);
   process.exitCode = 1;
 });

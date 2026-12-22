@@ -98,10 +98,10 @@ Codex CLI has no equivalent custom slash command, so thresholds are chosen at la
 ## When usage is read
 
 - **Claude Code**: structured `/usage`, before a prompt, after a batch of tools and before compaction. Reading it runs no model turn. The folder must be trusted, and your organization must allow local hooks and plugins.
-- **OpenCode**: before each covered model step, never from an older value. OpenAI usage comes from the local Codex server (`account/rateLimits/read`), Claude Agent usage from `/usage`.
+- **OpenCode**: before each covered model step, read again each time. OpenAI usage comes from the local Codex server (`account/rateLimits/read`), Claude Agent usage from `/usage`.
 - **Codex CLI**: the same Codex call, at its hook checkpoints.
 
-If a requested counter is missing or cannot be read, work is blocked wherever the client allows it. To see what Jauge reads, run `jauge usage claude` or `jauge usage codex`.
+If a read fails, Jauge uses the last successful one for up to five minutes. After that, or if a requested counter is missing, work is blocked wherever the client allows it. Claude reads are tried twice. To see what Jauge reads, run `jauge usage claude` or `jauge usage codex`.
 
 ## Limitations
 
