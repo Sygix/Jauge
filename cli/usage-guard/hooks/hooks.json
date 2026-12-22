@@ -1,0 +1,8 @@
+{
+  "modules": ["./register.js"],
+  "hooks": {
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/guard.mjs", "hook"], "timeout": 26, "onFailure": "block"}]}],
+    "PostToolBatch": [{"hooks": [{"type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/guard.mjs", "hook"], "timeout": 26, "onFailure": "block"}]}],
+    "PreCompact": [{"hooks": [{"type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/guard.mjs", "hook"], "timeout": 26, "onFailure": "block"}]}]
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "local-usage-guard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "usage-guard": "./guard.mjs"
+  },
+  "exports": "./index.js"
+}
