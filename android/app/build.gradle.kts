@@ -19,7 +19,11 @@ fun versionCodeOf(version: String): Int {
 
 android {
     namespace = "fr.sygix.jauge"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "fr.sygix.jauge"
