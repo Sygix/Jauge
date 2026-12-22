@@ -81,7 +81,7 @@ export async function codexUsage() {
       });
       send({
         method: "initialize", id: 1,
-        params: { clientInfo: { name: "usage_guard", version: "0.1.0" } },
+        params: { clientInfo: { name: "jauge", version: "0.1.0" } },
       });
     });
     const main = snapshot?.rateLimitsByLimitId?.codex ?? snapshot?.rateLimits;
@@ -112,14 +112,14 @@ export function assess(usage, policy) {
   }
   for (const { label, used, limit } of readings) {
     if (!Number.isFinite(used) || used < 0) {
-      return { stop: `Usage Guard : quota ${label} indisponible. Aucun nouveau travail autorisé.` };
+      return { stop: `Jauge : quota ${label} indisponible. Aucun nouveau travail autorisé.` };
     }
     if (used >= limit) {
-      return { stop: `Usage Guard : ${label} à ${used} % (seuil ${limit} %). Travail mis en pause.` };
+      return { stop: `Jauge : ${label} à ${used} % (seuil ${limit} %). Travail mis en pause.` };
     }
   }
   const near = readings.find(({ used, limit }) => used >= limit - policy.margin);
-  return near ? { warning: `Usage Guard : ${near.label} à ${near.used} %, arrêt à ${near.limit} %. ${signOff}` } : {};
+  return near ? { warning: `Jauge : ${near.label} à ${near.used} %, arrêt à ${near.limit} %. ${signOff}` } : {};
 }
 
-export const unavailable = "Usage Guard : impossible de vérifier les quotas. Aucun nouveau travail autorisé.";
+export const unavailable = "Jauge : impossible de vérifier les quotas. Aucun nouveau travail autorisé.";

@@ -10,9 +10,9 @@ export function register(on) {
     return next(e);
   });
   on("command.run", { command: "jauge" }, async ($, e) => {
-    const current = JSON.parse((await $.env.get("USAGE_GUARD_POLICY")) ?? "null");
+    const current = JSON.parse((await $.env.get("JAUGE_POLICY")) ?? "null");
     const { policy, text } = commandPolicy(e.args, current);
-    await $.env.set("USAGE_GUARD_POLICY", JSON.stringify(policy));
+    await $.env.set("JAUGE_POLICY", JSON.stringify(policy));
     return { text };
   });
 }

@@ -1,10 +1,15 @@
 {
-  "name": "local-usage-guard",
-  "version": "0.1.0",
+  "name": "jauge",
+  "version": "0.3.0",
   "private": true,
+  "description": "Usage thresholds for Claude Code, OpenCode and Codex CLI sessions",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "bin": {
-    "usage-guard": "./guard.mjs"
+    "jauge": "./jauge.mjs"
   },
-  "exports": "./index.js"
+  "exports": "./index.js",
+  "scripts": {
+    "test": "node --test"
+  }
 }

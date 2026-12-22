@@ -1,0 +1,11 @@
+{
+  "name": "jauge",
+  "owner": { "name": "Sygix" },
+  "plugins": [
+    {
+      "name": "jauge",
+      "source": "./cli",
+      "description": "Usage thresholds for Claude Code sessions, set with /jauge"
+    }
+  ]
+}

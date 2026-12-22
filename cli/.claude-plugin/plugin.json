@@ -1,5 +1,7 @@
 {
-  "name": "usage-guard",
-  "version": "0.2.0",
-  "description": "Seuils d'usage locaux réglables dans la session"
+  "name": "jauge",
+  "version": "0.3.0",
+  "description": "Usage thresholds for Claude Code sessions, set with /jauge",
+  "license": "AGPL-3.0-or-later",
+  "repository": "https://github.com/Sygix/Jauge"
 }

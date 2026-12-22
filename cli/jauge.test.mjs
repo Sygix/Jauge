@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { assess } from "./limits.mjs";
+import { commandPolicy } from "./policy.mjs";
+
+const policy = { fiveHour: 80, week: 40, margin: 5 };
+
+test("commandPolicy sets, reads and clears thresholds", () => {
+  assert.deepEqual(commandPolicy("80 40", null).policy, policy);
+  assert.deepEqual(commandPolicy("80", null).policy, { fiveHour: 80, week: undefined, margin: 5 });
+  assert.equal(commandPolicy("status", policy).policy, policy);
+  assert.equal(commandPolicy("off", policy).policy, null);
+});
+
+test("commandPolicy keeps the current thresholds on invalid input", () => {
+  for (const args of ["0", "101", "abc", "80 40 20"]) {
+    assert.equal(commandPolicy(args, policy).policy, policy);
+  }
+});
+
+test("assess allows, warns, then stops", () => {
+  assert.deepEqual(assess({ fiveHour: 74, week: 10 }, policy), {});
+  assert.match(assess({ fiveHour: 75, week: 10 }, policy).warning, /5 h à 75 %/);
+  assert.match(assess({ fiveHour: 80, week: 10 }, policy).stop, /5 h à 80 %/);
+  assert.match(assess({ fiveHour: 10, week: 40 }, policy).stop, /semaine à 40 %/);
+});
+
+test("assess stops on a missing requested counter", () => {
+  assert.match(assess({ fiveHour: undefined, week: 10 }, policy).stop, /indisponible/);
+});
+
+test("assess watches an unset weekly counter at 95 %", () => {
+  const fiveHourOnly = { fiveHour: 80, margin: 5 };
+  assert.deepEqual(assess({ fiveHour: 10 }, fiveHourOnly), {});
+  assert.match(assess({ fiveHour: 10, week: 95 }, fiveHourOnly).stop, /semaine/);
+});
+
+test("assess includes Claude model-specific weekly counters", () => {
+  assert.match(assess({ fiveHour: 10, week: 10, scoped: [41] }, policy).stop, /spécifique/);
+});

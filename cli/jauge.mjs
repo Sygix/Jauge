@@ -20,7 +20,7 @@ async function hook(policy, client) {
   try {
     verdict = assess(await (client === "codex" ? codexUsage() : claudeUsage()), policy);
   } catch (error) {
-    verdict = { stop: error instanceof GuardError ? `Usage Guard : ${error.message}` : unavailable };
+    verdict = { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable };
   }
   if (client === "codex" && event === "PostToolUse") {
     const notice = verdict.warning ?? verdict.stop;
@@ -54,7 +54,7 @@ async function hook(policy, client) {
 function launch(command, args, env = process.env) {
   const child = spawn(command, args, { stdio: "inherit", env });
   child.on("error", error => {
-    console.error(`Usage Guard : ${error.message}`);
+    console.error(`Jauge : ${error.message}`);
     process.exitCode = 1;
   });
   child.on("exit", (code, signal) => {
@@ -73,18 +73,18 @@ function percent(value, name) {
 }
 
 async function main() {
-  if (action === "hook") return hook(JSON.parse(process.env.USAGE_GUARD_POLICY ?? "null"), args[0]);
+  if (action === "hook") return hook(JSON.parse(process.env.JAUGE_POLICY ?? "null"), args[0]);
   if (action === "codex-login") return launch(codexCommand, ["login", ...args]);
   if (action === "usage") {
     const read = { claude: claudeUsage, codex: codexUsage }[args[0]];
-    if (!read) throw new Error("Usage : guard.mjs usage claude|codex");
+    if (!read) throw new Error("Usage : jauge.mjs usage claude|codex");
     const usage = await read();
     delete usage.accountTag;
     console.log(JSON.stringify(usage, null, 2));
     return;
   }
   if (action !== "codex") {
-    throw new Error("Usage : usage-guard codex [--five-hour 80] [--week 40] [--margin 5] -- [arguments de Codex]\n"
+    throw new Error("Usage : jauge codex [--five-hour 80] [--week 40] [--margin 5] -- [arguments de Codex]\n"
       + "Pour OpenCode ou Claude Code, démarre le client normalement et tape /jauge.");
   }
   const boundary = args.indexOf("--");
@@ -103,7 +103,7 @@ async function main() {
   }
   if (values.week !== undefined) policy.week = percent(values.week, "--week");
   if (agentArgs.some(arg => /^--(remote|cloud|oss)(=|$)/.test(arg))) {
-    throw new Error("Usage Guard exige un Codex local connecté via ChatGPT.");
+    throw new Error("Jauge exige un Codex local connecté via ChatGPT.");
   }
   const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
   const command = `${quote(process.execPath)} ${quote(script)} hook codex`;
@@ -111,11 +111,11 @@ async function main() {
   const overrides = ["UserPromptSubmit", "PreCompact", "PreToolUse", "PostToolUse"]
     .flatMap(event => ["-c", `hooks.${event}=${entry}`]);
   launch(codexCommand, ["--no-daemon", ...overrides, ...agentArgs], {
-    ...process.env, USAGE_GUARD_POLICY: JSON.stringify(policy),
+    ...process.env, JAUGE_POLICY: JSON.stringify(policy),
   });
 }
 
 main().catch(error => {
-  console.error(error.code ? unavailable : `Usage Guard : ${error.message}`);
+  console.error(error.code ? unavailable : `Jauge : ${error.message}`);
   process.exitCode = 1;
 });

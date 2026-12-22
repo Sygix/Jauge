@@ -1,7 +1,0 @@
-{
-  "name": "usage-guard-local",
-  "owner": { "name": "Local" },
-  "plugins": [
-    { "name": "usage-guard", "source": "./" }
-  ]
-}

@@ -4,7 +4,7 @@ import { assess, claudeUsage, codexUsage, GuardError, unavailable } from "./limi
 import { commandPolicy } from "./policy.mjs";
 
 export default Plugin.define({
-  id: "local.usage-guard",
+  id: "sygix.jauge",
   async setup(ctx) {
     async function openAiSetupKey() {
       const connection = await ctx.integration.connection.active("openai");
@@ -27,7 +27,7 @@ export default Plugin.define({
         const args = prompt.text.trim();
         let text;
         if (args === "setup") {
-          text = "Pour OpenAI, connecte le compte de lecture dans un autre terminal avec `usage-guard codex-login`, puis tape `/jauge setup confirm` si c'est le même compte et le même espace que dans OpenCode.";
+          text = "Pour OpenAI, connecte le compte de lecture dans un autre terminal avec `jauge codex-login`, puis tape `/jauge setup confirm` si c'est le même compte et le même espace que dans OpenCode.";
         } else if (args === "setup confirm") {
           try {
             const key = await openAiSetupKey();
@@ -39,7 +39,7 @@ export default Plugin.define({
             text = `Lecture OpenAI associée : 5 h ${usage.fiveHour ?? "—"} %, semaine ${usage.week ?? "—"} %. Active les seuils avec /jauge 80 40.`;
           } catch (error) {
             text = error instanceof GuardError ? error.message
-              : "Connexion de lecture OpenAI indisponible. Relance `usage-guard codex-login`, puis réessaie.";
+              : "Connexion de lecture OpenAI indisponible. Relance `jauge codex-login`, puis réessaie.";
           }
         } else {
           const current = await policyFor(sessionID);
@@ -95,7 +95,7 @@ export default Plugin.define({
       try {
         return assess(await inFlight.get(key), policy);
       } catch (error) {
-        return { stop: error instanceof GuardError ? `Usage Guard : ${error.message}` : unavailable };
+        return { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable };
       }
     }
 

@@ -1,22 +1,68 @@
 # Jauge CLI
 
-Garde-fou local et optionnel pour Claude Code, OpenCode V2 et le CLI Codex. Il ne modifie aucun réglage de compte, de crédits ni de facturation.
+Usage thresholds for Claude Code, OpenCode V2 and Codex CLI. Near the threshold, the agent is told to stop and sum up its work; at the threshold, new work is blocked. Jauge runs locally and never changes your account, credit or billing settings. Its messages are in French for now.
 
-## Installation locale
+## Install with your agent
 
-Depuis `cli/` :
+Paste this line into Claude Code, OpenCode or Codex CLI:
 
-```bash
-npm link
-claude plugin marketplace add "$PWD" --scope user
-claude plugin install usage-guard@usage-guard-local --scope user
+```text
+Install Jauge for the coding CLI you are running in: read https://raw.githubusercontent.com/Sygix/Jauge/main/cli/README.md and follow its "Instructions for agents" section.
 ```
 
-Pour OpenCode, ajoute le chemin absolu de `cli/` au tableau `plugins` de ta configuration utilisateur `opencode.json(c)`. Pour utiliser le CLI Codex ou les compteurs ChatGPT dans OpenCode, installe le CLI Codex officiel sur ton `PATH`.
+## Install manually
 
-## Utilisation
+Node.js 20 or later is required.
 
-Lance **Claude Code** avec `claude` ou **OpenCode** avec `opencode`, comme d'habitude. Dans la session, active le plugin :
+### Claude Code
+
+```bash
+claude plugin marketplace add Sygix/Jauge
+claude plugin install jauge@jauge --scope user
+```
+
+In a session that is already open, run `/reload-plugins`.
+
+### OpenCode and Codex CLI
+
+Both need a local copy and the `jauge` command:
+
+```bash
+git clone https://github.com/Sygix/Jauge.git ~/.local/share/jauge
+cd ~/.local/share/jauge/cli && npm link
+```
+
+For OpenCode, add the absolute path of that `cli/` directory to `plugins` in `~/.config/opencode/opencode.json(c)`, then run `/reload`:
+
+```jsonc
+{
+  "plugins": ["/home/you/.local/share/jauge/cli"]
+}
+```
+
+ChatGPT usage, in Codex CLI or in OpenCode, is read through the official Codex CLI: `npm install --global @openai/codex` if `codex` is not on your `PATH`.
+
+To update: `claude plugin marketplace update jauge && claude plugin update jauge@jauge` for Claude Code, `git -C ~/.local/share/jauge pull` for the others.
+
+## Instructions for agents
+
+Follow these steps when a user asks you to install Jauge.
+
+1. Identify the client you are running in: Claude Code, OpenCode or Codex CLI. Install for that client only, unless the user asked for more. If you cannot tell, ask.
+2. Check that `node --version` is 20 or later. If not, stop and tell the user.
+3. Run the matching commands from [Install manually](#install-manually). If `~/.local/share/jauge` already exists, check that it is a clone of this repository and run `git pull` there instead of cloning again.
+4. For OpenCode, edit the existing user configuration: keep its comments and other entries, write the absolute path (no `~`), and do not add a duplicate. For OpenCode or Codex CLI, check that `codex --version` works; if it does not, ask the user before installing it.
+5. Verify. Claude Code: `claude plugin list` shows `jauge@jauge` enabled. OpenCode: the configured path contains `index.js`. OpenCode and Codex CLI: `command -v jauge` finds the command.
+6. Report what you changed, then give the user the steps you must not do for them:
+   - Claude Code: `/reload-plugins`, then `/jauge 80 40`.
+   - OpenCode: `/reload`; with a ChatGPT sign-in, `jauge codex-login` in another terminal, then `/jauge setup confirm`; then `/jauge 80 40`.
+   - Codex CLI: `jauge codex-login` if Codex is not signed in, then `jauge codex --five-hour 80 --week 40`, and approve the hooks in `/hooks`.
+
+Never sign in, handle tokens, change billing settings, approve hooks or choose thresholds on the user's behalf. Do not use `sudo`: if a command needs it, stop and explain.
+
+## Use
+
+Start `claude` or `opencode` as usual, then in the session:
 
 ```text
 /jauge 80 40
@@ -24,41 +70,52 @@ Lance **Claude Code** avec `claude` ou **OpenCode** avec `opencode`, comme d'hab
 /jauge off
 ```
 
-`80 40` signifie 80 % **consommés** sur 5 h ou 40 % sur la semaine, selon le premier seuil atteint. `/jauge 80` fixe le seuil 5 h ; si un compteur hebdomadaire est publié, il reste surveillé avec un seuil de 95 %. L’avertissement démarre cinq points avant le seuil et demande un bref état des lieux.
+`80 40` means 80 % **used** of the 5-hour session or 40 % of the week, whichever comes first. With `/jauge 80`, the weekly counter is still watched at 95 % when it is published.
 
-Une nouvelle session Claude Code ou OpenCode démarre sans seuil actif. En reprenant une session Claude Code, retape la commande d'activation. OpenCode conserve les seuils réglés dans une session. Les seuils de la session et la connexion de lecture OpenAI sont distincts.
+The agent is told to stop five points before each threshold: `/jauge 80` warns from 75 %. A threshold of 5 % or less therefore stops the work right away.
 
-Dans une fenêtre déjà ouverte, utilise `/reload` sur OpenCode ou `/reload-plugins` sur Claude Code si la commande n'apparaît pas encore.
+Thresholds belong to the session, and a new session starts without any. When you resume a Claude Code session, enter the command again. OpenCode keeps the thresholds of each session.
 
-## OpenCode avec « Sign in with ChatGPT »
+### OpenCode with "Sign in with ChatGPT"
 
-Garde la connexion actuelle d’OpenCode pour le modèle. Elle ne donne pas au plugin un accès documenté aux pourcentages du forfait. Une fois, dans OpenCode, tape `/jauge setup`. Le plugin te donne la commande à lancer dans un autre terminal :
+OpenCode keeps its own connection for the model, but that connection gives plugins no documented access to subscription percentages. Jauge reads them through Codex CLI instead. Once:
+
+1. In another terminal, run `jauge codex-login` and sign in with the **same ChatGPT account and workspace** as in OpenCode.
+2. In OpenCode, run `/jauge setup confirm`. It shows the percentages it read and links them to the active OpenAI connection.
+
+Jauge stores a fingerprint of the Codex identity, never a token. It cannot check the workspace, so that part is up to you. Changing the OpenCode connection or the Codex account voids the link.
+
+With **Claude Agent** in OpenCode, Jauge uses your local Claude subscription: no setup, and no support for gateways or account rotation.
+
+### Codex CLI
 
 ```bash
-usage-guard codex-login
+jauge codex --five-hour 80 --week 40
 ```
 
-Connecte le **même compte ChatGPT et le même espace de travail** que dans OpenCode. De retour dans OpenCode, tape `/jauge setup confirm`. La confirmation affiche les pourcentages lus et enregistre l'association avec la connexion OpenAI active. Le plugin reçoit seulement les compteurs d'utilisation et une empreinte de l'identité Codex ; il ne stocke ni ne demande de jeton. L'espace de travail doit être vérifié par toi. Un changement de connexion OpenCode ou de compte Codex invalide l'association. Tu peux ensuite utiliser `/jauge 80 40`.
+Codex CLI has no equivalent custom slash command, so thresholds are chosen at launch. Open `/hooks` to review and approve the launcher's hooks before the first prompt. They block new prompts and supported tools at the threshold. Within a turn that is already running, they ask the agent to stop, but Codex may still make model calls.
 
-Avec **Claude Agent** dans OpenCode, utilise ton abonnement Claude local : pas de setup OpenAI, pas de passerelle ni de rotation de comptes.
+## When usage is read
 
-## CLI Codex natif
+- **Claude Code**: structured `/usage`, before a prompt, after a batch of tools and before compaction. Reading it runs no model turn. The folder must be trusted, and your organization must allow local hooks and plugins.
+- **OpenCode**: before each covered model step, never from an older value. OpenAI usage comes from the local Codex server (`account/rateLimits/read`), Claude Agent usage from `/usage`.
+- **Codex CLI**: the same Codex call, at its hook checkpoints.
+
+If a requested counter is missing or cannot be read, work is blocked wherever the client allows it. To see what Jauge reads, run `jauge usage claude` or `jauge usage codex`.
+
+## Limitations
+
+Jauge does not reserve quota. A call already in flight, a delayed counter, a mode that draws directly on credits (such as `/fast` in Claude Code) or another active session can exceed the threshold. Hosted tasks, `claude.ai` and `chatgpt.com` are not covered.
+
+## Development
 
 ```bash
-usage-guard codex-login       # seulement si ton CLI Codex n’est pas déjà connecté
-usage-guard codex --five-hour 80 --week 40
+node --test
+claude plugin validate ..
 ```
 
-Dans le CLI Codex, ouvre `/hooks` pour examiner et approuver les hooks du lanceur avant le premier prompt. Le CLI natif ne fournit pas de commande slash personnalisée équivalente : les seuils sont choisis au lancement. Le hook bloque les nouveaux prompts et les outils pris en charge à partir du seuil rouge. Dans un tour déjà lancé, il demande un arrêt, mais le hook préalable aux appels modèle de Codex est seulement informatif : une continuation peut encore consommer du quota.
+References: [Claude Code hooks](https://code.claude.com/docs/en/hooks), [Claude Code mod commands](https://code.claude.com/docs/en/plugins/mods/api#add-a-command), [OpenCode plugins](https://opencode.ai/docs/build/plugins/server), [Sign in with ChatGPT limitations](https://github.com/openai/codex/issues/54219), [Codex App Server](https://developers.openai.com/codex/app-server/#6-rate-limits-chatgpt), [Codex hooks](https://developers.openai.com/codex/hooks).
 
-## Rafraîchissement et limites
+## License
 
-- **Claude Code** : `/usage` structuré, avant un prompt, après un lot d’outils et avant une compaction. La lecture ne lance pas de tour modèle. Le plugin nécessite un dossier de confiance et que ton organisation autorise les hooks/plugins locaux.
-- **OpenCode** : lecture avant chaque étape modèle couverte, sans report d’un ancien chiffre. Sur OpenAI, le plugin passe par le RPC `account/rateLimits/read` du serveur local Codex ; sur Claude Agent, il passe par `/usage`. Deux contrôles simultanés du même modèle partagent la lecture en cours.
-- **Codex** : même RPC, via le login Codex natif, aux points de contrôle de ses hooks. La lecture est indépendante de la connexion OpenCode.
-
-Un compteur demandé absent ou une lecture en erreur entraîne un blocage aux points où le client le permet. Pour vérifier ce que voient les lecteurs, utilise `usage-guard usage claude` ou `usage-guard usage codex`.
-
-Ce garde-fou ne réserve pas de quota. Un appel déjà parti, un compteur retardé, un mode qui puise directement dans les crédits (par exemple `/fast` chez Claude) ou une autre session active peuvent faire dépasser la marge. Il ne couvre ni les tâches hébergées, ni `claude.ai` ou `chatgpt.com`.
-
-Sources : [hooks Claude Code](https://code.claude.com/docs/en/hooks), [commandes de mods Claude](https://code.claude.com/docs/en/plugins/mods/api#add-a-command), [plugins OpenCode](https://opencode.ai/docs/build/plugins/server), [limites de Sign in with ChatGPT](https://github.com/openai/codex/issues/54219), [Codex App Server](https://developers.openai.com/codex/app-server/#6-rate-limits-chatgpt), [hooks Codex](https://developers.openai.com/codex/hooks).
+AGPL-3.0-or-later, see [LICENSE](../LICENSE).
