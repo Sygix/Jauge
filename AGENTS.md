@@ -3,8 +3,8 @@
 ## Overview
 Monorepo, owner: Sygix. Each project is self-contained; run its commands from its own directory.
 - `android/`: Gradle project, home screen widgets (Glance) tracking AI subscription usage
-- `cli/`: TypeScript usage thresholds for Claude Code, OpenCode and Codex CLI (`/jauge`), run by Bun, no build step and no runtime dependency
-- `.claude-plugin/marketplace.json`: must stay at the root so Claude Code can install `cli/` from GitHub
+- `cli/`: TypeScript usage thresholds for Claude Code, OpenCode and Codex CLI (`/jauge`, or `jauge` without a slash in Codex), run by Bun, no build step and no runtime dependency
+- `.claude-plugin/marketplace.json`: must stay at the root so Claude Code and Codex can install `cli/` from GitHub
 
 ## Android (`android/`)
 UI languages: English (fallback), French, German, Spanish and Italian; follows the system language.
@@ -23,7 +23,7 @@ UI languages: English (fallback), French, German, Spanish and Italian; follows t
 - Any widget layout change: run `./gradlew testDebugUnitTest` and check `app/build/widget-previews/*-matrix.png` for clipped content
 
 ## CLI (`cli/`)
-- Quota readers and threshold decisions are shared (`usage.ts`, `policy.ts`, `limits.ts`); each client only has a thin integration: `hooks/` for Claude Code, `index.ts` for OpenCode, `jauge.ts` and `codex.ts` for the command and the Codex launcher
+- Quota readers and threshold decisions are shared (`usage.ts`, `policy.ts`, `limits.ts`); each client only has a thin integration: `hooks/hooks.json` and `hooks/register.ts` for Claude Code, `index.ts` for OpenCode, `hooks/codex.json` and `jauge.ts` for Codex. `jauge.ts` is also the `jauge` command
 - TypeScript only, no `.js`, `.mjs` or `.cjs`. `hooks/register.ts`, `usage.ts` and `policy.ts` run inside Claude Code, which has neither Node nor Bun APIs: only `$`. `index.ts` and `limits.ts` run inside OpenCode: `node:` APIs only. `Bun` APIs only in `jauge.ts`
 - Always start Bun with `--no-env-file --config=/dev/null`: hooks run in the user's project, whose `bunfig.toml` could run code
 - No comments in code

@@ -1,33 +1,46 @@
 # Jauge
 
-Keep an eye on your AI subscriptions, and stop your coding sessions before they run into extra usage.
+Keep an eye on your AI subscriptions, and stop your coding sessions before they use up your quota.
 
-| Project | What it does |
-| --- | --- |
-| [`android/`](android/README.md) | Home screen widgets for Claude, ChatGPT Codex, Nous Portal, OpenRouter and OpenCode usage |
-| [`cli/`](cli/README.md) | Usage thresholds for Claude Code, OpenCode and Codex CLI sessions, set with `/jauge` |
+Jauge has two independent parts:
 
-## Android widgets
+| | What it does | Works with |
+| --- | --- | --- |
+| **[Usage thresholds](cli/README.md)** | Stops a coding session at the usage percentage you choose | Claude Code, Codex CLI, OpenCode |
+| **[Android widgets](android/README.md)** | Shows your subscription usage on your home screen | Claude, ChatGPT Codex, Nous Portal, OpenRouter, OpenCode |
 
-![Overview widget](android/docs/previews/overview-light-text.png)
+## Usage thresholds
 
-Download the APK from the [latest release](https://github.com/Sygix/Jauge/releases/latest). Requires Android 12 or later. Sign-in, refresh and build details are in the [Android README](android/README.md).
-
-## CLI usage thresholds
-
-Paste this line into Claude Code, OpenCode or Codex CLI, and the agent installs Jauge for you, or updates it:
+Paste this line into Claude Code, Codex CLI or OpenCode. The agent installs Jauge, or updates it:
 
 ```text
 Install or update Jauge for the coding CLI you are running in: read https://raw.githubusercontent.com/Sygix/Jauge/main/cli/README.md and follow its "Instructions for agents" section.
 ```
 
-Then, in a Claude Code or OpenCode session, `/jauge 80 40` stops the work at 80 % of the 5-hour session or 40 % of the week, whichever comes first. Codex CLI takes its thresholds at launch. Manual installation and limitations are in the [CLI README](cli/README.md).
+Then set your thresholds in a session:
+
+| Client | Type |
+| --- | --- |
+| Claude Code, OpenCode | `/jauge 80 40` |
+| Codex CLI | `jauge 80 40` |
+
+Work stops at 80 % of the 5-hour limit or 40 % of the weekly limit, whichever comes first.
+
+Manual installation, credentials and limitations: [CLI README](cli/README.md).
+
+## Android widgets
+
+<img src="android/docs/previews/overview-light-text.png" alt="Overview widget at several sizes, with usage bars and rings for Claude, Codex and Nous" width="320">
+
+Download the APK from the [latest release](https://github.com/Sygix/Jauge/releases/latest). Android 12 or later is required.
+
+Sign-in, refresh and build details: [Android README](android/README.md).
 
 ## Repository
 
-Each project is self-contained: run its commands from its own directory. `v*` tags release the Android app only; the CLI is installed from the repository.
+Each part is self-contained: run its commands from its own directory. `v*` tags release the Android app only; the CLI part is installed from the `main` branch.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) to report a bug or suggest an idea, and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## Disclaimer
 
