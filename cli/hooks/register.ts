@@ -1,6 +1,7 @@
-import { commandPolicy } from "../policy.mjs";
+import type { Register } from "claude-code";
+import { commandPolicy } from "../policy.ts";
 
-export function register(on) {
+export const register: Register = on => {
   on("session.start", async ($, e, next) => {
     await $.command.register({
       name: "jauge",
@@ -15,4 +16,4 @@ export function register(on) {
     await $.env.set("JAUGE_POLICY", JSON.stringify(policy));
     return { text };
   });
-}
+};

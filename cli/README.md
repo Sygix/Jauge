@@ -7,12 +7,14 @@ Usage thresholds for Claude Code, OpenCode V2 and Codex CLI. Near the threshold,
 Paste this line into Claude Code, OpenCode or Codex CLI:
 
 ```text
-Install Jauge for the coding CLI you are running in: read https://raw.githubusercontent.com/Sygix/Jauge/main/cli/README.md and follow its "Instructions for agents" section.
+Install or update Jauge for the coding CLI you are running in: read https://raw.githubusercontent.com/Sygix/Jauge/main/cli/README.md and follow its "Instructions for agents" section.
 ```
+
+Paste the same line again later to update.
 
 ## Install manually
 
-Node.js 20 or later is required.
+[Bun](https://bun.sh) 1.3 or later is required, on the `PATH` that starts your coding CLI.
 
 ### Claude Code
 
@@ -29,8 +31,10 @@ Both need a local copy and the `jauge` command:
 
 ```bash
 git clone https://github.com/Sygix/Jauge.git ~/.local/share/jauge
-cd ~/.local/share/jauge/cli && npm link
+mkdir -p ~/.local/bin && ln -s ~/.local/share/jauge/cli/jauge.ts ~/.local/bin/jauge
 ```
+
+`~/.local/bin` must be on your `PATH`. There is nothing to build and no dependency to install.
 
 For OpenCode, add the absolute path of that `cli/` directory to `plugins` in `~/.config/opencode/opencode.json(c)`, then run `/reload`:
 
@@ -40,23 +44,42 @@ For OpenCode, add the absolute path of that `cli/` directory to `plugins` in `~/
 }
 ```
 
-ChatGPT usage, in Codex CLI or in OpenCode, is read through the official Codex CLI: `npm install --global @openai/codex` if `codex` is not on your `PATH`.
+ChatGPT usage, in Codex CLI or in OpenCode, is read through the official Codex CLI: `bun add --global @openai/codex` if `codex` is not on your `PATH`.
 
-To update: `claude plugin marketplace update jauge && claude plugin update jauge@jauge` for Claude Code, `git -C ~/.local/share/jauge pull` for the others.
+## Update
+
+Every commit on `main` counts as a new version.
+
+- **Claude Code**: `claude plugin marketplace update jauge && claude plugin update jauge@jauge`, then `/reload-plugins`. To update automatically, open `/plugin`, select `jauge` under **Marketplaces** and turn on auto-update.
+- **OpenCode and Codex CLI**: `git -C ~/.local/share/jauge pull --ff-only`, then `/reload` in OpenCode. Codex CLI uses the new version at its next launch.
 
 ## Instructions for agents
 
-Follow these steps when a user asks you to install Jauge.
+Read this whole section first. Then follow **Install** or **Update**, depending on what you find.
 
-1. Identify the client you are running in: Claude Code, OpenCode or Codex CLI. Install for that client only, unless the user asked for more. If you cannot tell, ask.
-2. Check that `node --version` is 20 or later. If not, stop and tell the user.
-3. Run the matching commands from [Install manually](#install-manually). If `~/.local/share/jauge` already exists, check that it is a clone of this repository and run `git pull` there instead of cloning again.
-4. For OpenCode, edit the existing user configuration: keep its comments and other entries, write the absolute path (no `~`), and do not add a duplicate. For OpenCode or Codex CLI, check that `codex --version` works; if it does not, ask the user before installing it.
-5. Verify. Claude Code: `claude plugin list` shows `jauge@jauge` enabled. OpenCode: the configured path contains `index.js`. OpenCode and Codex CLI: `command -v jauge` finds the command.
-6. Report what you changed, then give the user the steps you must not do for them:
+1. Identify the client you are running in: Claude Code, OpenCode or Codex CLI. Work on that client only, unless the user asked for more. If you cannot tell, ask.
+2. Look for an existing installation: `claude plugin list` for Claude Code, `~/.local/share/jauge` for the others. An OpenCode user may keep the clone elsewhere: the `plugins` entry in the OpenCode configuration gives its path.
+
+### Install
+
+1. Check that `bun --version` is 1.3 or later. If not, stop, and ask the user before installing or upgrading Bun.
+2. Run the matching commands from [Install manually](#install-manually). If `~/.local/share/jauge` or `~/.local/bin/jauge` exists but is not Jauge, stop and ask.
+3. For OpenCode, edit the existing user configuration: keep its comments and other entries, write the absolute path (no `~`), and do not add a duplicate. For OpenCode or Codex CLI, check that `codex --version` works; if it does not, ask the user before installing it.
+4. Verify. Claude Code: `claude plugin list` shows `jauge@jauge` enabled. OpenCode: the configured path contains `index.ts`. OpenCode and Codex CLI: `command -v jauge` finds the command.
+5. Report what you changed, then give the user the steps you must not do for them:
    - Claude Code: `/reload-plugins`, then `/jauge 80 40`.
    - OpenCode: `/reload`; with a ChatGPT sign-in, `jauge codex-login` in another terminal, then `/jauge setup confirm`; then `/jauge 80 40`.
    - Codex CLI: `jauge codex-login` if Codex is not signed in, then `jauge codex --five-hour 80 --week 40`, and approve the hooks in `/hooks`.
+
+### Update
+
+1. Note the current version: the one `claude plugin list` shows, or `git -C <clone> rev-parse --short HEAD`.
+2. Run the matching commands from [Update](#update). If the clone has local changes or `git pull --ff-only` fails, stop and show the user why: never reset, stash or delete anything there.
+3. Compare the version again. If it did not change, tell the user Jauge was already up to date.
+4. For a clone, summarize what changed with `git -C <clone> log --oneline <old>..HEAD -- cli`.
+5. Tell the user to run `/reload-plugins` or `/reload`. In Claude Code, they should then check `/jauge status`.
+
+### Limits
 
 Before the user signs in to Codex, recommend the keyring setting from [Credentials](#credentials); change it only if they agree.
 
@@ -124,9 +147,12 @@ Jauge does not reserve quota. A call already in flight, a delayed counter, a mod
 ## Development
 
 ```bash
-node --test
+bun install
+bun run check
 claude plugin validate ..
 ```
+
+Bun runs the TypeScript sources directly. Dependencies are only used for type checking and tests. Every Bun command that Jauge starts passes `--no-env-file --config=/dev/null`: without these options, Bun would load the `.env` and `bunfig.toml` of the project the user has open, and a `bunfig.toml` can run code.
 
 References: [Claude Code hooks](https://code.claude.com/docs/en/hooks), [Claude Code mod commands](https://code.claude.com/docs/en/plugins/mods/api#add-a-command), [OpenCode plugins](https://opencode.ai/docs/build/plugins/server), [Sign in with ChatGPT limitations](https://github.com/openai/codex/issues/54219), [Codex App Server](https://developers.openai.com/codex/app-server/#6-rate-limits-chatgpt), [Codex hooks](https://developers.openai.com/codex/hooks).
 

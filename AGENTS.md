@@ -3,7 +3,7 @@
 ## Overview
 Monorepo, owner: Sygix. Each project is self-contained; run its commands from its own directory.
 - `android/`: Gradle project, home screen widgets (Glance) tracking AI subscription usage
-- `cli/`: Node.js usage thresholds for Claude Code, OpenCode and Codex CLI (`/jauge`), no build step and no runtime dependency
+- `cli/`: TypeScript usage thresholds for Claude Code, OpenCode and Codex CLI (`/jauge`), run by Bun, no build step and no runtime dependency
 - `.claude-plugin/marketplace.json`: must stay at the root so Claude Code can install `cli/` from GitHub
 
 ## Android (`android/`)
@@ -23,12 +23,15 @@ UI languages: English (fallback), French, German, Spanish and Italian; follows t
 - Any widget layout change: run `./gradlew testDebugUnitTest` and check `app/build/widget-previews/*-matrix.png` for clipped content
 
 ## CLI (`cli/`)
-- Quota readers and threshold decisions are shared (`limits.mjs`, `policy.mjs`); each client only has a thin integration: `hooks/` for Claude Code, `index.js` for OpenCode, `jauge.mjs` for the command and the Codex launcher
+- Quota readers and threshold decisions are shared (`limits.ts`, `policy.ts`); each client only has a thin integration: `hooks/` for Claude Code, `index.ts` for OpenCode, `jauge.ts` for the command and the Codex launcher
+- TypeScript only, no `.js`, `.mjs` or `.cjs`. `index.ts`, `limits.ts` and `policy.ts` also run inside OpenCode: use `node:` APIs there, `Bun` APIs only in `jauge.ts`
+- Always start Bun with `--no-env-file --config=/dev/null`: hooks run in the user's project, whose `bunfig.toml` could run code
 - No comments in code
 - A counter that cannot be read must block, unless a reading under five minutes old can stand in for it
-- Checks: `node --test`, and `claude plugin validate .` from the repository root
+- Checks: `bun install && bun run check`, and `claude plugin validate .` from the repository root
 - Never read, store or log a token: sign-in belongs to the official CLIs. If Jauge ever needs its own credential, it goes in the system keyring, never in a file or in plugin storage
-- User-facing change: bump `version` in both `.claude-plugin/plugin.json` and `package.json`, and keep the "Instructions for agents" section of `cli/README.md` accurate
+- No `version` in `plugin.json` or the marketplace: Claude Code then treats every commit as an update. Anything merged to `main` reaches users
+- Keep the "Instructions for agents" section of `cli/README.md` accurate, for installing and updating
 
 ## Git
 - Conventional Commits in English; branches `feat/`, `fix/`, `chore/`; rebase only, signed commits

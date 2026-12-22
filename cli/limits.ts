@@ -7,9 +7,25 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import type { Policy } from "./policy.ts";
+
+export interface Usage {
+  fiveHour?: number;
+  week?: number;
+  scoped?: number[];
+  credits?: boolean;
+  accountTag?: string;
+  staleSeconds?: number;
+}
+
+export interface Verdict {
+  stop?: string;
+  warning?: string;
+  notice?: string;
+}
 
 const exec = promisify(execFile);
-const windows = { fiveHour: "5 h", week: "semaine" };
+const windows = [["fiveHour", "5 h"], ["week", "semaine"]] as const;
 const signOff = "Arrête le travail maintenant. N'utilise plus d'outil et ne lance aucune autre action. Réponds uniquement avec un bref état des lieux : ce qui a été fait, ce qui reste et comment reprendre.";
 const localCodex = fileURLToPath(new URL("./node_modules/.bin/codex", import.meta.url));
 export const codexCommand = existsSync(localCodex) ? localCodex : "codex";
@@ -18,7 +34,7 @@ const maxStaleMs = 5 * 60_000;
 
 export class GuardError extends Error {}
 
-export async function withRecentFallback(name, read) {
+export async function withRecentFallback(name: string, read: () => Promise<Usage>): Promise<Usage> {
   const directory = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "jauge");
   const file = join(directory, `${createHash("sha256").update(name).digest("hex").slice(0, 16)}.json`);
   try {
@@ -38,13 +54,13 @@ export async function withRecentFallback(name, read) {
   }
 }
 
-export function claudeUsage(configDir) {
+export function claudeUsage(configDir?: string): Promise<Usage> {
   const account = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? "";
   return withRecentFallback(`claude:${account}`, () =>
     readClaude(configDir).catch(() => readClaude(configDir)));
 }
 
-async function readClaude(configDir) {
+async function readClaude(configDir?: string): Promise<Usage> {
   const reading = exec("claude", [
     "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
     "--setting-sources", "", "--strict-mcp-config",
@@ -56,8 +72,8 @@ async function readClaude(configDir) {
     timeout: 10_000,
     maxBuffer: 2 * 1024 * 1024,
   });
-  reading.child.stdin.on("error", () => {});
-  reading.child.stdin.end();
+  reading.child.stdin?.on("error", () => {});
+  reading.child.stdin?.end();
   const { stdout } = await reading;
   const records = stdout.trim().split("\n").map(line => JSON.parse(line));
   const result = records.findLast(record => record.type === "result");
@@ -66,34 +82,35 @@ async function readClaude(configDir) {
       !Array.isArray(report?.limits)) {
     throw new Error("Claude n'a pas renvoyé un relevé de quota exploitable.");
   }
-  const meter = kind => report.limits.find(row => row.kind === kind)?.percent;
+  const rows: { kind: string; percent: number }[] = report.limits;
+  const meter = (kind: string) => rows.find(row => row.kind === kind)?.percent;
   return {
     fiveHour: meter("session"),
     week: meter("weekly_all"),
-    scoped: report.limits.filter(row => row.kind === "weekly_scoped").map(row => row.percent),
+    scoped: rows.filter(row => row.kind === "weekly_scoped").map(row => row.percent),
     credits: report.extra_usage?.is_enabled,
   };
 }
 
-export function codexUsage() {
-  return withRecentFallback("codex", readCodex);
+export function codexUsage(): Promise<Usage> {
+  return withRecentFallback(`codex:${process.env.CODEX_HOME ?? ""}`, readCodex);
 }
 
-async function readCodex() {
+export async function readCodex(): Promise<Usage> {
   const child = spawn(codexCommand, ["app-server", "--listen", "stdio://"], {
     cwd: tmpdir(),
     stdio: ["pipe", "pipe", "ignore"],
   });
   const lines = createInterface({ input: child.stdout });
-  let deadline;
-  let accountTag;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let accountTag: string | undefined;
   try {
-    const snapshot = await new Promise((resolve, reject) => {
+    const snapshot = await new Promise<any>((resolve, reject) => {
       deadline = setTimeout(() => reject(Object.assign(new Error("Codex n'a pas répondu."), { killed: true })), 12_000);
       child.once("error", reject);
       child.once("exit", () => reject(new Error("Codex app-server s'est arrêté.")));
       child.stdin.on("error", reject);
-      const send = message => child.stdin.write(`${JSON.stringify(message)}\n`);
+      const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
       lines.on("line", line => {
         try {
           const message = JSON.parse(line);
@@ -118,12 +135,12 @@ async function readCodex() {
       });
       send({
         method: "initialize", id: 1,
-        params: { clientInfo: { name: "jauge", version: "0.1.0" } },
+        params: { clientInfo: { name: "jauge", version: "1" } },
       });
     });
     const main = snapshot?.rateLimitsByLimitId?.codex ?? snapshot?.rateLimits;
     if (main?.limitId !== "codex") throw new GuardError("Quota Codex introuvable sur ce compte.");
-    const meters = [main.primary, main.secondary];
+    const meters: ({ windowDurationMins: number; usedPercent: number } | null | undefined)[] = [main.primary, main.secondary];
     return {
       fiveHour: meters.find(meter => meter?.windowDurationMins === 300)?.usedPercent,
       week: meters.find(meter => meter?.windowDurationMins === 10_080)?.usedPercent,
@@ -137,9 +154,9 @@ async function readCodex() {
   }
 }
 
-export function assess(usage, policy) {
-  const readings = [];
-  for (const [key, label] of Object.entries(windows)) {
+export function assess(usage: Usage, policy: Policy): Verdict {
+  const readings: { label: string; used?: number; limit: number }[] = [];
+  for (const [key, label] of windows) {
     const used = usage[key];
     if (policy[key] === undefined && used === undefined) continue;
     readings.push({ label, used, limit: policy[key] ?? 95 });
@@ -148,22 +165,23 @@ export function assess(usage, policy) {
     readings.push({ label: "semaine (quota spécifique Claude)", used, limit: policy.week ?? 95 });
   }
   for (const { label, used, limit } of readings) {
-    if (!Number.isFinite(used) || used < 0) {
+    if (used === undefined || !Number.isFinite(used) || used < 0) {
       return { stop: `Jauge : quota ${label} indisponible. Aucun nouveau travail autorisé.` };
     }
     if (used >= limit) {
       return { stop: `Jauge : ${label} à ${used} % (seuil ${limit} %). Travail mis en pause.` };
     }
   }
-  const near = readings.find(({ used, limit }) => used >= limit - policy.margin);
+  const near = readings.find(({ used, limit }) => used! >= limit - policy.margin);
   if (near) return { warning: `Jauge : ${near.label} à ${near.used} %, arrêt à ${near.limit} %. ${signOff}` };
   return usage.staleSeconds === undefined ? {}
     : { notice: `Jauge : quotas illisibles pour l'instant, dernière lecture il y a ${usage.staleSeconds} s utilisée.` };
 }
 
-export function unavailable(error) {
-  const cause = error.killed ? "délai dépassé"
-    : error.code === "ENOENT" ? "commande claude ou codex introuvable"
+export function unavailable(error: unknown): string {
+  const { code, killed } = (error ?? {}) as { code?: unknown; killed?: boolean };
+  const cause = killed ? "délai dépassé"
+    : code === "ENOENT" ? "commande claude ou codex introuvable"
     : "réponse inattendue";
   return `Jauge : impossible de vérifier les quotas (${cause}). Aucun nouveau travail autorisé. Réessaie dans un instant ou désactive la jauge.`;
 }

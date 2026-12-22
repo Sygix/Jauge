@@ -1,20 +1,22 @@
 import { Plugin } from "@opencode/plugin";
 import { homedir } from "node:os";
-import { assess, claudeUsage, codexUsage, GuardError, unavailable } from "./limits.mjs";
-import { commandPolicy } from "./policy.mjs";
+import { assess, claudeUsage, codexUsage, GuardError, readCodex, unavailable } from "./limits.ts";
+import type { Usage, Verdict } from "./limits.ts";
+import { commandPolicy } from "./policy.ts";
+import type { Policy } from "./policy.ts";
 
 export default Plugin.define({
   id: "sygix.jauge",
   async setup(ctx) {
     async function openAiSetupKey() {
       const connection = await ctx.integration.connection.active("openai");
-      if (connection?.method !== "oauth" || !connection.id) {
+      if (!connection || !("method" in connection) || connection.method !== "oauth" || !connection.id) {
         throw new GuardError("La connexion OpenAI n'est pas un abonnement ChatGPT.");
       }
       return `quota-login:${connection.id}`;
     }
-    async function policyFor(sessionID) {
-      const saved = await ctx.storage.get(`session:${sessionID}`);
+    async function policyFor(sessionID: string): Promise<Policy | null> {
+      const saved = await ctx.storage.get(`session:${sessionID}`) as { policy: Policy | null } | undefined;
       if (saved) return saved.policy;
       const session = await ctx.session.get({ sessionID });
       return session.parentID ? policyFor(session.parentID) : null;
@@ -31,11 +33,11 @@ export default Plugin.define({
         } else if (args === "setup confirm") {
           try {
             const key = await openAiSetupKey();
-            const usage = await codexUsage();
+            const usage = await readCodex();
             if (!Number.isFinite(usage.fiveHour) && !Number.isFinite(usage.week)) {
               throw new Error("Aucun compteur.");
             }
-            await ctx.storage.set(key, usage.accountTag);
+            await ctx.storage.set(key, usage.accountTag!);
             text = `Lecture OpenAI associée : 5 h ${usage.fiveHour ?? "—"} %, semaine ${usage.week ?? "—"} %. Active les seuils avec /jauge 80 40.`;
           } catch (error) {
             text = error instanceof GuardError ? error.message
@@ -44,7 +46,7 @@ export default Plugin.define({
         } else {
           const current = await policyFor(sessionID);
           const update = commandPolicy(args, current);
-          if (update.policy !== current) await ctx.storage.set(`session:${sessionID}`, { policy: update.policy });
+          if (update.policy !== current) await ctx.storage.set(`session:${sessionID}`, { policy: update.policy && { ...update.policy } });
           text = update.text;
           if (update.policy) {
             const session = await ctx.session.get({ sessionID });
@@ -59,8 +61,8 @@ export default Plugin.define({
         await ctx.session.synthetic({ sessionID, text, description: text, resume: false });
       },
     }));
-    const providerIds = ["claude-agent", "openai"];
-    const readUsage = async (providerId, modelId) => {
+    const providerIds = ["claude-agent", "openai"] as const;
+    const readUsage = async (providerId: string, modelId: string): Promise<Usage> => {
       if (providerId === "openai") {
         const key = await openAiSetupKey();
         const accountTag = await ctx.storage.get(key);
@@ -74,26 +76,27 @@ export default Plugin.define({
         return usage;
       }
 
-      const provider = await ctx.provider.get({ providerID: providerId });
-      const models = await ctx.model.list();
+      const { data: provider } = await ctx.provider.get({ providerID: providerId });
+      const { data: models } = await ctx.model.list();
       const model = models.find(item => item.providerID === providerId && item.id === modelId);
-      const settings = { ...provider?.settings, ...model?.settings };
+      const settings: Record<string, unknown> = { ...provider.settings, ...model?.settings };
       if (settings.apiKey || settings.authToken || settings.baseURL || Array.isArray(settings.configDir)) {
         throw new GuardError("Utilise un seul abonnement Claude, sans rotation ni passerelle.");
       }
-      const configDir = settings.configDir?.replace(/^~(?=\/|$)/, homedir());
+      const configDir = typeof settings.configDir === "string" ? settings.configDir.replace(/^~(?=\/|$)/, homedir()) : undefined;
       return claudeUsage(configDir);
     };
 
-    const inFlight = new Map();
-    async function check(event, policy) {
-      const { providerID, id } = event.model;
+    const inFlight = new Map<string, Promise<Usage>>();
+    async function check({ providerID, id }: { providerID: string; id: string }, policy: Policy): Promise<Verdict> {
       const key = `${providerID}/${id}`;
-      if (!inFlight.has(key)) {
-        inFlight.set(key, readUsage(providerID, id).finally(() => inFlight.delete(key)));
+      let reading = inFlight.get(key);
+      if (!reading) {
+        reading = readUsage(providerID, id).finally(() => inFlight.delete(key));
+        inFlight.set(key, reading);
       }
       try {
-        return assess(await inFlight.get(key), policy);
+        return assess(await reading, policy);
       } catch (error) {
         return { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error) };
       }
@@ -101,21 +104,25 @@ export default Plugin.define({
 
     for (const providerID of providerIds) {
       const scope = { providerID };
-      for (const name of ["context", "compaction", "generate", "title"]) {
+      await ctx.session.hook("title", async event => {
+        if (await policyFor(event.sessionID)) event.result = "Session protégée";
+      }, scope);
+      await ctx.session.hook("context", async event => {
+        const policy = await policyFor(event.sessionID);
+        if (!policy) return;
+        const { stop, warning } = await check(event.model, policy);
+        if (stop) throw new Error(stop);
+        if (warning) {
+          event.system.push({ type: "text", text: warning });
+          for (const tool of Object.keys(event.tools)) delete event.tools[tool];
+          event.options.maxTokens = Math.min(event.options.maxTokens ?? 512, 512);
+        }
+      }, scope);
+      for (const name of ["compaction", "generate"] as const) {
         await ctx.session.hook(name, async event => {
           const policy = await policyFor(event.sessionID);
-          if (!policy) return;
-          if (name === "title") {
-            event.result = "Session protégée";
-            return;
-          }
-          const verdict = await check(event, policy);
-          if (verdict.stop) throw new Error(verdict.stop);
-          if (verdict.warning && name === "context") {
-            event.system.push({ type: "text", text: verdict.warning });
-            for (const tool of Object.keys(event.tools)) delete event.tools[tool];
-            event.options.maxTokens = Math.min(event.options.maxTokens ?? 512, 512);
-          }
+          const stop = policy && (await check(event.model, policy)).stop;
+          if (stop) throw new Error(stop);
         }, scope);
       }
       await ctx.session.hook("retry", async event => {

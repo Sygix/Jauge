@@ -1,15 +1,16 @@
 {
   "name": "jauge",
-  "version": "0.3.0",
   "private": true,
   "description": "Usage thresholds for Claude Code, OpenCode and Codex CLI sessions",
   "license": "AGPL-3.0-or-later",
   "type": "module",
-  "bin": {
-    "jauge": "./jauge.mjs"
-  },
-  "exports": "./index.js",
+  "exports": "./index.ts",
   "scripts": {
-    "test": "node --test"
+    "check": "tsc && bun test"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.6.7",
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
   }
 }

@@ -1,22 +1,19 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { assess, claudeUsage, codexCommand, codexUsage, GuardError, unavailable } from "./limits.mjs";
+import { assess, claudeUsage, codexCommand, codexUsage, GuardError, unavailable } from "./limits.ts";
+import type { Verdict } from "./limits.ts";
+import type { Policy } from "./policy.ts";
 
 const [action, ...args] = process.argv.slice(2);
 const script = fileURLToPath(import.meta.url);
 
-async function hook(policy, client) {
+async function hook(policy: Policy | null, client?: string) {
   if (!policy) return;
-  const input = JSON.parse(await new Promise((resolve, reject) => {
-    let text = "";
-    process.stdin.setEncoding("utf8").on("data", chunk => { text += chunk; });
-    process.stdin.on("end", () => resolve(text));
-    process.stdin.on("error", reject);
-  }));
+  const input = JSON.parse(await Bun.stdin.text());
   const event = input.hook_event_name;
-  let verdict;
+  let verdict: Verdict;
   try {
     verdict = assess(await (client === "codex" ? codexUsage() : claudeUsage()), policy);
   } catch (error) {
@@ -53,7 +50,7 @@ async function hook(policy, client) {
   }
 }
 
-function launch(command, args, env = process.env) {
+function launch(command: string, args: string[], env = process.env) {
   const child = spawn(command, args, { stdio: "inherit", env });
   child.on("error", error => {
     console.error(`Jauge : ${error.message}`);
@@ -66,7 +63,7 @@ function launch(command, args, env = process.env) {
   process.on("SIGTERM", () => child.kill("SIGTERM"));
 }
 
-function percent(value, name) {
+function percent(value: string, name: string) {
   const number = Number(value);
   if (!value.trim() || !Number.isFinite(number) || number <= 0 || number > 100) {
     throw new Error(`${name} doit être un pourcentage entre 0 (exclu) et 100.`);
@@ -78,8 +75,8 @@ async function main() {
   if (action === "hook") return hook(JSON.parse(process.env.JAUGE_POLICY ?? "null"), args[0]);
   if (action === "codex-login") return launch(codexCommand, ["login", ...args]);
   if (action === "usage") {
-    const read = { claude: claudeUsage, codex: codexUsage }[args[0]];
-    if (!read) throw new Error("Usage : jauge.mjs usage claude|codex");
+    const read = args[0] === "claude" ? claudeUsage : args[0] === "codex" ? codexUsage : undefined;
+    if (!read) throw new Error("Usage : jauge usage claude|codex");
     const usage = await read();
     delete usage.accountTag;
     console.log(JSON.stringify(usage, null, 2));
@@ -99,7 +96,7 @@ async function main() {
       margin: { type: "string", default: "5" },
     },
   });
-  const policy = { margin: percent(values.margin, "--margin") };
+  const policy: Policy = { margin: percent(values.margin, "--margin") };
   if (values["five-hour"] !== undefined || values.week === undefined) {
     policy.fiveHour = percent(values["five-hour"] ?? "80", "--five-hour");
   }
@@ -107,8 +104,8 @@ async function main() {
   if (agentArgs.some(arg => /^--(remote|cloud|oss)(=|$)/.test(arg))) {
     throw new Error("Jauge exige un Codex local connecté via ChatGPT.");
   }
-  const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
-  const command = `${quote(process.execPath)} ${quote(script)} hook codex`;
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  const command = `${quote(process.execPath)} --no-env-file --config=/dev/null ${quote(script)} hook codex`;
   const entry = `[{ hooks = [{ type = "command", command = ${JSON.stringify(command)}, timeout = 16 }] }]`;
   const overrides = ["UserPromptSubmit", "PreCompact", "PreToolUse", "PostToolUse"]
     .flatMap(event => ["-c", `hooks.${event}=${entry}`]);

@@ -1,8 +1,58 @@
 {
-  "modules": ["./register.js"],
+  "modules": [
+    "./register.ts"
+  ],
   "hooks": {
-    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/jauge.mjs", "hook"], "timeout": 26, "onFailure": "block"}]}],
-    "PostToolBatch": [{"hooks": [{"type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/jauge.mjs", "hook"], "timeout": 26, "onFailure": "block"}]}],
-    "PreCompact": [{"hooks": [{"type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/jauge.mjs", "hook"], "timeout": 26, "onFailure": "block"}]}]
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": [
+              "-c",
+              "case \"$JAUGE_POLICY\" in \"\"|null) exit 0;; esac; exec bun --no-env-file --config=/dev/null \"$0\" hook",
+              "${CLAUDE_PLUGIN_ROOT}/jauge.ts"
+            ],
+            "timeout": 26,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": [
+              "-c",
+              "case \"$JAUGE_POLICY\" in \"\"|null) exit 0;; esac; exec bun --no-env-file --config=/dev/null \"$0\" hook",
+              "${CLAUDE_PLUGIN_ROOT}/jauge.ts"
+            ],
+            "timeout": 26,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": [
+              "-c",
+              "case \"$JAUGE_POLICY\" in \"\"|null) exit 0;; esac; exec bun --no-env-file --config=/dev/null \"$0\" hook",
+              "${CLAUDE_PLUGIN_ROOT}/jauge.ts"
+            ],
+            "timeout": 26,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
   }
 }

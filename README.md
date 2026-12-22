@@ -15,10 +15,10 @@ Download the APK from the [latest release](https://github.com/Sygix/Jauge/releas
 
 ## CLI usage thresholds
 
-Paste this line into Claude Code, OpenCode or Codex CLI, and the agent installs Jauge for you:
+Paste this line into Claude Code, OpenCode or Codex CLI, and the agent installs Jauge for you, or updates it:
 
 ```text
-Install Jauge for the coding CLI you are running in: read https://raw.githubusercontent.com/Sygix/Jauge/main/cli/README.md and follow its "Instructions for agents" section.
+Install or update Jauge for the coding CLI you are running in: read https://raw.githubusercontent.com/Sygix/Jauge/main/cli/README.md and follow its "Instructions for agents" section.
 ```
 
 Then, in a Claude Code or OpenCode session, `/jauge 80 40` stops the work at 80 % of the 5-hour session or 40 % of the week, whichever comes first. Codex CLI takes its thresholds at launch. Manual installation and limitations are in the [CLI README](cli/README.md).

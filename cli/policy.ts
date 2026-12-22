@@ -1,4 +1,10 @@
-export function commandPolicy(args, current) {
+export interface Policy {
+  fiveHour?: number;
+  week?: number;
+  margin: number;
+}
+
+export function commandPolicy(args: string, current: Policy | null): { policy: Policy | null; text: string } {
   const text = args.trim();
   if (!text || text === "status") return { policy: current, text: describe(current) };
   if (text === "off") return { policy: null, text: describe(null) };
@@ -7,12 +13,12 @@ export function commandPolicy(args, current) {
     return { policy: current, text: "Syntaxe : /jauge 80 [40], /jauge status, /jauge off." };
   }
   const [fiveHour, week] = values;
-  const policy = { fiveHour, week, margin: 5 };
+  const policy: Policy = { fiveHour, week, margin: 5 };
   return { policy, text: describe(policy) };
 }
 
-function describe(policy) {
+function describe(policy: Policy | null): string {
   if (!policy) return "Jauge désactivée pour cette session.";
-  const threshold = value => value === undefined ? "95 % si disponible" : `${value} %`;
+  const threshold = (value?: number) => value === undefined ? "95 % si disponible" : `${value} %`;
   return `Jauge active : 5 h ${threshold(policy.fiveHour)}, semaine ${threshold(policy.week)}.`;
 }
