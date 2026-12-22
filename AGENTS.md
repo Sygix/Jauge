@@ -27,6 +27,7 @@ UI languages: English (fallback), French, German, Spanish and Italian; follows t
 - No comments in code
 - A counter that cannot be read must block, unless a reading under five minutes old can stand in for it
 - Checks: `node --test`, and `claude plugin validate .` from the repository root
+- Never read, store or log a token: sign-in belongs to the official CLIs. If Jauge ever needs its own credential, it goes in the system keyring, never in a file or in plugin storage
 - User-facing change: bump `version` in both `.claude-plugin/plugin.json` and `package.json`, and keep the "Instructions for agents" section of `cli/README.md` accurate
 
 ## Git

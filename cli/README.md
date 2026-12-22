@@ -58,7 +58,9 @@ Follow these steps when a user asks you to install Jauge.
    - OpenCode: `/reload`; with a ChatGPT sign-in, `jauge codex-login` in another terminal, then `/jauge setup confirm`; then `/jauge 80 40`.
    - Codex CLI: `jauge codex-login` if Codex is not signed in, then `jauge codex --five-hour 80 --week 40`, and approve the hooks in `/hooks`.
 
-Never sign in, handle tokens, change billing settings, approve hooks or choose thresholds on the user's behalf. Do not use `sudo`: if a command needs it, stop and explain.
+Before the user signs in to Codex, recommend the keyring setting from [Credentials](#credentials); change it only if they agree.
+
+Never sign in, read credential files, handle tokens, change billing settings, approve hooks or choose thresholds on the user's behalf. Do not use `sudo`: if a command needs it, stop and explain.
 
 ## Use
 
@@ -102,6 +104,18 @@ Codex CLI has no equivalent custom slash command, so thresholds are chosen at la
 - **Codex CLI**: the same Codex call, at its hook checkpoints.
 
 If a read fails, Jauge uses the last successful one for up to five minutes. After that, or if a requested counter is missing, work is blocked wherever the client allows it. Claude reads are tried twice. To see what Jauge reads, run `jauge usage claude` or `jauge usage codex`.
+
+## Credentials
+
+Jauge never reads, stores or sends a token. Claude Code and Codex CLI sign in and keep their own credentials; Jauge only asks them for usage counters. It writes the last counters and a SHA-256 fingerprint of the Codex account email to `~/.cache/jauge`, readable only by you, and OpenCode's plugin storage keeps the thresholds and that same fingerprint.
+
+Codex CLI may keep its tokens in a plaintext file, `~/.codex/auth.json`. To keep them in the system keyring instead, add this line at the top level of `~/.codex/config.toml` **before** signing in:
+
+```toml
+cli_auth_credentials_store = "keyring"
+```
+
+If you were already signed in, run `codex logout` first, add the line, then `jauge codex-login`. Codex fails if no keyring is available, for example on a server without a desktop session. In that case, protect `auth.json` like a password.
 
 ## Limitations
 
