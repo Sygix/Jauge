@@ -5,7 +5,7 @@
     {
       "name": "jauge",
       "source": "./cli",
-      "description": "Usage thresholds for Claude Code sessions, set with /jauge"
+      "description": "Usage thresholds for coding sessions, set with /jauge (jauge in Codex)"
     }
   ]
 }
