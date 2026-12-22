@@ -142,8 +142,10 @@ Check **each client you work on** separately. Jauge may be installed for one and
 | Client | Jauge is installed if |
 | --- | --- |
 | Claude Code | `claude plugin list` shows `jauge@jauge` |
-| Codex CLI | `codex plugin list` shows `jauge@jauge` as installed |
+| Codex CLI | `codex plugin list --marketplace jauge` shows `jauge@jauge` as installed |
 | OpenCode | `plugins` in the OpenCode configuration contains the path of a Jauge `cli/` directory |
+
+Keep `--marketplace jauge`: without it, `codex plugin list` also queries remote catalogs and can take minutes. "No plugins found" means that Jauge is not installed.
 
 Then follow **Install** or **Update** for that client. In a partial state, do only the missing steps:
 
@@ -177,7 +179,7 @@ Present `80 40` as an example: the user chooses the values.
 
 1. Find the local copy of the repository, `<repo>`, and note its version with `git -C <repo> rev-parse --short HEAD`:
    - Claude Code: `installLocation` of `jauge` in `claude plugin marketplace list --json`. Also note the version in `claude plugin list`.
-   - Codex CLI: `root` of `jauge` in `codex plugin marketplace list --json`. The version in `codex plugin list` is always `local`.
+   - Codex CLI: `root` of `jauge` in `codex plugin marketplace list --json`. The version in `codex plugin list --marketplace jauge` is always `local`.
    - OpenCode: the clone.
 2. Run the command for the client from [Update](#update). If the clone has local changes or `git pull --ff-only` fails, stop and show the user why.
 3. Compare the versions again. If nothing changed, say that Jauge was already up to date.
@@ -189,7 +191,7 @@ Present `80 40` as an example: the user chooses the values.
 | Client | Installation | Usage reading |
 | --- | --- | --- |
 | Claude Code | `claude plugin list` shows `jauge@jauge` enabled | Nothing to run: Jauge reads usage inside the session |
-| Codex CLI | `codex plugin list` shows `jauge@jauge` as `installed, enabled` | `bun --no-env-file --config=/dev/null <repo>/cli/jauge.ts usage codex`, with `<repo>` from `codex plugin marketplace list --json` (`root`) |
+| Codex CLI | `codex plugin list --marketplace jauge` shows `jauge@jauge` as `installed, enabled` | `bun --no-env-file --config=/dev/null <repo>/cli/jauge.ts usage codex`, with `<repo>` from `codex plugin marketplace list --json` (`root`) |
 | OpenCode | The configured path contains `index.ts`, and `command -v jauge` finds the command | `jauge usage codex` with a ChatGPT sign-in, `jauge usage claude` with Claude Agent |
 
 The usage command must print percentages. A `staleSeconds` field means that the read **failed** and that an older one was used: wait a moment and try again. If Codex is not signed in yet, leave this check to the user.
