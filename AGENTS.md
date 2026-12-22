@@ -1,9 +1,14 @@
 # AGENTS.md
 
 ## Overview
-Jauge: Android home screen widgets (Glance) tracking Claude, ChatGPT Codex and Nous Portal usage. Owner: Sygix. UI languages: English (fallback), French, German, Spanish and Italian; follows the system language.
+Monorepo, owner: Sygix. Each project is self-contained; run its commands from its own directory.
+- `android/`: Gradle project, home screen widgets (Glance) tracking AI subscription usage
+- `cli/`: Node.js usage thresholds for Claude Code, OpenCode and Codex CLI (`/jauge`), no build step and no runtime dependency
+- `.claude-plugin/marketplace.json`: must stay at the root so Claude Code can install `cli/` from GitHub
 
-## Code conventions
+## Android (`android/`)
+UI languages: English (fallback), French, German, Spanish and Italian; follows the system language.
+
 - Kotlin, Compose for the app, Glance for widgets; minSdk 31
 - No comments in code or tests, except the license header of each file
 - Every `.kt` / `.kts` file starts with this header, then a blank line:
@@ -17,10 +22,17 @@ Jauge: Android home screen widgets (Glance) tracking Claude, ChatGPT Codex and N
 - Widget classes must stay distinct after R8 (`-keep` rule in `proguard-rules.pro`): Glance finds widgets by class name
 - Any widget layout change: run `./gradlew testDebugUnitTest` and check `app/build/widget-previews/*-matrix.png` for clipped content
 
+## CLI (`cli/`)
+- Quota readers and threshold decisions are shared (`limits.mjs`, `policy.mjs`); each client only has a thin integration: `hooks/` for Claude Code, `index.js` for OpenCode, `jauge.mjs` for the command and the Codex launcher
+- No comments in code
+- A counter that cannot be read must block, never silently allow
+- Checks: `node --test`, and `claude plugin validate .` from the repository root
+- User-facing change: bump `version` in both `.claude-plugin/plugin.json` and `package.json`, and keep the "Instructions for agents" section of `cli/README.md` accurate
+
 ## Git
 - Conventional Commits in English; branches `feat/`, `fix/`, `chore/`; rebase only, signed commits
 - `main` is protected: pull request with the `test` check, linear history, signatures
-- Releases: signed `vX.Y.Z` tag, built and signed by `release.yml` in the `production` environment
+- Android releases: signed `vX.Y.Z` tag, built and signed by `release.yml` in the `production` environment
 
 ## Public repository
 Never push secrets (keystore, tokens), local paths, account names or raw API responses. Release signing secrets live in the `production` environment only.
