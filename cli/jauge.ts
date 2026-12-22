@@ -3,56 +3,42 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { codexEvents, codexOptions, codexProblem } from "./codex.ts";
-import { assess, claudeUsage, codexCommand, codexSetup, codexUsage, GuardError, unavailable } from "./limits.ts";
-import type { Verdict } from "./limits.ts";
+import { claudeUsage, codexCommand, codexSetup, codexUsage, GuardError, unavailable } from "./limits.ts";
 import type { Policy } from "./policy.ts";
+import { assess, signOff } from "./usage.ts";
+import type { Verdict } from "./usage.ts";
 
 const [action, ...args] = process.argv.slice(2);
 const script = fileURLToPath(import.meta.url);
 
-async function hook(policy: Policy | null, client?: string) {
+async function codexHook(policy: Policy | null) {
   if (!policy) return;
-  const input = JSON.parse(await Bun.stdin.text());
-  const event = input.hook_event_name;
+  const event: string = JSON.parse(await Bun.stdin.text()).hook_event_name;
   let verdict: Verdict;
   try {
-    verdict = assess(await (client === "codex" ? codexUsage() : claudeUsage()), policy);
+    verdict = assess(await codexUsage(), policy);
   } catch (error) {
     verdict = { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error) };
   }
-  if (client === "codex" && event === "SubagentStart" && verdict.stop) {
-    console.error(verdict.stop);
+  const { stop, warning, notice } = verdict;
+  const print = (output: object) => console.log(JSON.stringify(output));
+  if (stop && event === "SubagentStart") {
+    console.error(stop);
     process.exitCode = 1;
-    return;
-  }
-  if (client === "codex" && event === "PostToolUse") {
-    const notice = verdict.warning ?? verdict.stop;
-    if (notice) {
-      console.log(JSON.stringify({
-        systemMessage: notice,
-        hookSpecificOutput: {
-          hookEventName: event,
-          additionalContext: verdict.warning ?? `${notice} Arrête le travail et résume sans appeler d'outil.`,
-        },
-      }));
-    }
-    return;
-  }
-  if (client === "codex" && event === "PreToolUse") {
-    if (verdict.stop) console.log(JSON.stringify({ decision: "block", reason: verdict.stop }));
-    return;
-  }
-  if (verdict.stop) {
-    console.log(JSON.stringify(client === "codex" && event === "PreCompact"
-      ? { continue: false, stopReason: verdict.stop }
-      : { continue: false, stopReason: verdict.stop, decision: "block", reason: verdict.stop }));
-  } else if (verdict.warning && event !== "PreCompact") {
-    console.log(JSON.stringify({
-      systemMessage: verdict.warning,
-      hookSpecificOutput: { hookEventName: event, additionalContext: verdict.warning },
-    }));
-  } else if (verdict.notice) {
-    console.log(JSON.stringify({ systemMessage: verdict.notice }));
+  } else if (stop && event === "PreToolUse") {
+    print({ decision: "block", reason: stop });
+  } else if (stop && event === "PreCompact") {
+    print({ continue: false, stopReason: stop });
+  } else if (stop && event === "UserPromptSubmit") {
+    print({ continue: false, stopReason: stop, decision: "block", reason: stop });
+  } else if ((stop || warning) && event !== "PreToolUse" && event !== "PreCompact") {
+    const message = (stop ?? warning)!;
+    print({
+      systemMessage: message,
+      hookSpecificOutput: { hookEventName: event, additionalContext: `${message} ${signOff}` },
+    });
+  } else if (notice && event === "UserPromptSubmit") {
+    print({ systemMessage: notice });
   }
 }
 
@@ -78,7 +64,7 @@ function percent(value: string, name: string) {
 }
 
 async function main() {
-  if (action === "hook") return hook(JSON.parse(process.env.JAUGE_POLICY ?? "null"), args[0]);
+  if (action === "hook") return codexHook(JSON.parse(process.env.JAUGE_POLICY ?? "null"));
   if (action === "codex-login") return launch(codexCommand, ["login", ...args]);
   if (action === "usage") {
     const read = args[0] === "claude" ? claudeUsage : args[0] === "codex" ? codexUsage : undefined;

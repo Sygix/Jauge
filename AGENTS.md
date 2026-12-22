@@ -23,8 +23,8 @@ UI languages: English (fallback), French, German, Spanish and Italian; follows t
 - Any widget layout change: run `./gradlew testDebugUnitTest` and check `app/build/widget-previews/*-matrix.png` for clipped content
 
 ## CLI (`cli/`)
-- Quota readers and threshold decisions are shared (`limits.ts`, `policy.ts`); each client only has a thin integration: `hooks/` for Claude Code, `index.ts` for OpenCode, `jauge.ts` for the command and the Codex launcher
-- TypeScript only, no `.js`, `.mjs` or `.cjs`. `index.ts`, `limits.ts` and `policy.ts` also run inside OpenCode: use `node:` APIs there, `Bun` APIs only in `jauge.ts`
+- Quota readers and threshold decisions are shared (`usage.ts`, `policy.ts`, `limits.ts`); each client only has a thin integration: `hooks/` for Claude Code, `index.ts` for OpenCode, `jauge.ts` and `codex.ts` for the command and the Codex launcher
+- TypeScript only, no `.js`, `.mjs` or `.cjs`. `hooks/register.ts`, `usage.ts` and `policy.ts` run inside Claude Code, which has neither Node nor Bun APIs: only `$`. `index.ts` and `limits.ts` run inside OpenCode: `node:` APIs only. `Bun` APIs only in `jauge.ts`
 - Always start Bun with `--no-env-file --config=/dev/null`: hooks run in the user's project, whose `bunfig.toml` could run code
 - No comments in code
 - A counter that cannot be read must block, unless a reading under five minutes old can stand in for it

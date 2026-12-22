@@ -4,8 +4,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codexEvents, codexOptions, codexProblem } from "./codex.ts";
-import { assess, GuardError, withRecentFallback } from "./limits.ts";
+import { GuardError, withRecentFallback } from "./limits.ts";
 import { commandPolicy } from "./policy.ts";
+import { assess, parseClaudeUsage } from "./usage.ts";
 
 const policy = { fiveHour: 80, week: 40, margin: 5 };
 
@@ -39,8 +40,21 @@ test("assess watches an unset weekly counter at 95 %", () => {
   assert.match(assess({ fiveHour: 10, week: 95 }, fiveHourOnly).stop ?? "", /semaine/);
 });
 
-test("assess includes Claude model-specific weekly counters", () => {
-  assert.match(assess({ fiveHour: 10, week: 10, scoped: [41] }, policy).stop ?? "", /spécifique/);
+test("a model-specific weekly limit only applies to that model", () => {
+  const usage = { fiveHour: 10, week: 10, models: [{ name: "Fable", percent: 41 }] };
+  assert.match(assess(usage, policy, "claude-fable-5-2").stop ?? "", /semaine \(Fable\)/);
+  assert.deepEqual(assess(usage, policy, "claude-haiku-5-5"), {});
+  assert.match(assess({ ...usage, models: [{ percent: 41 }] }, policy).stop ?? "", /spécifique/);
+});
+
+test("parseClaudeUsage reads the usage report and rejects a model turn", () => {
+  const limits = [{ kind: "session", percent: 11 }, { kind: "weekly_all", percent: 35 },
+    { kind: "weekly_scoped", percent: 39, scope: { model: { display_name: "Fable" } } }];
+  const output = (turns: number) => [{ type: "assistant", usage_report: { rate_limits: { limits } } },
+    { type: "result", subtype: "success", num_turns: turns, total_cost_usd: 0 }].map(line => JSON.stringify(line)).join("\n");
+  assert.deepEqual(parseClaudeUsage(output(0)),
+    { fiveHour: 11, week: 35, models: [{ name: "Fable", percent: 39 }], credits: undefined });
+  assert.throws(() => parseClaudeUsage(output(1)));
 });
 
 test("codexOptions keeps configuration options and refuses unmonitored modes", () => {

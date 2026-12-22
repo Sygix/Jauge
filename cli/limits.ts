@@ -7,26 +7,10 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { Policy } from "./policy.ts";
-
-export interface Usage {
-  fiveHour?: number;
-  week?: number;
-  scoped?: number[];
-  credits?: boolean;
-  accountTag?: string;
-  staleSeconds?: number;
-}
-
-export interface Verdict {
-  stop?: string;
-  warning?: string;
-  notice?: string;
-}
+import { claudeUsageArgs, parseClaudeUsage } from "./usage.ts";
+import type { Usage } from "./usage.ts";
 
 const exec = promisify(execFile);
-const windows = [["fiveHour", "5 h"], ["week", "semaine"]] as const;
-const signOff = "Arrête le travail maintenant. N'utilise plus d'outil et ne lance aucune autre action. Réponds uniquement avec un bref état des lieux : ce qui a été fait, ce qui reste et comment reprendre.";
 const localCodex = fileURLToPath(new URL("./node_modules/.bin/codex", import.meta.url));
 export const codexCommand = existsSync(localCodex) ? localCodex : "codex";
 
@@ -61,35 +45,16 @@ export function claudeUsage(configDir?: string): Promise<Usage> {
 }
 
 async function readClaude(configDir?: string): Promise<Usage> {
-  const reading = exec("claude", [
-    "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-    "--setting-sources", "", "--strict-mcp-config",
-    "--settings", '{"disableAllHooks":true,"fastMode":false}',
-    "--max-budget-usd", "0.000001", "/usage",
-  ], {
+  const isDefaultFolder = configDir === join(homedir(), ".claude");
+  const reading = exec("claude", claudeUsageArgs, {
     cwd: tmpdir(),
-    env: { ...process.env, ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}) },
+    env: { ...process.env, ...(configDir && !isDefaultFolder ? { CLAUDE_CONFIG_DIR: configDir } : {}) },
     timeout: 10_000,
     maxBuffer: 2 * 1024 * 1024,
   });
   reading.child.stdin?.on("error", () => {});
   reading.child.stdin?.end();
-  const { stdout } = await reading;
-  const records = stdout.trim().split("\n").map(line => JSON.parse(line));
-  const result = records.findLast(record => record.type === "result");
-  const report = records.find(record => record.usage_report)?.usage_report.rate_limits;
-  if (result?.subtype !== "success" || result.num_turns !== 0 || result.total_cost_usd !== 0 ||
-      !Array.isArray(report?.limits)) {
-    throw new Error("Claude n'a pas renvoyé un relevé de quota exploitable.");
-  }
-  const rows: { kind: string; percent: number }[] = report.limits;
-  const meter = (kind: string) => rows.find(row => row.kind === kind)?.percent;
-  return {
-    fiveHour: meter("session"),
-    week: meter("weekly_all"),
-    scoped: rows.filter(row => row.kind === "weekly_scoped").map(row => row.percent),
-    credits: report.extra_usage?.is_enabled,
-  };
+  return parseClaudeUsage((await reading).stdout);
 }
 
 export function codexUsage(): Promise<Usage> {
@@ -183,30 +148,6 @@ export function codexSetup(options: string[]): Promise<CodexSetup> {
       hooks: listed.data.flatMap((entry: { hooks: CodexSetup["hooks"] }) => entry.hooks),
     };
   });
-}
-
-export function assess(usage: Usage, policy: Policy): Verdict {
-  const readings: { label: string; used?: number; limit: number }[] = [];
-  for (const [key, label] of windows) {
-    const used = usage[key];
-    if (policy[key] === undefined && used === undefined) continue;
-    readings.push({ label, used, limit: policy[key] ?? 95 });
-  }
-  for (const used of usage.scoped ?? []) {
-    readings.push({ label: "semaine (quota spécifique Claude)", used, limit: policy.week ?? 95 });
-  }
-  for (const { label, used, limit } of readings) {
-    if (used === undefined || !Number.isFinite(used) || used < 0) {
-      return { stop: `Jauge : quota ${label} indisponible. Aucun nouveau travail autorisé.` };
-    }
-    if (used >= limit) {
-      return { stop: `Jauge : ${label} à ${used} % (seuil ${limit} %). Travail mis en pause.` };
-    }
-  }
-  const near = readings.find(({ used, limit }) => used! >= limit - policy.margin);
-  if (near) return { warning: `Jauge : ${near.label} à ${near.used} %, arrêt à ${near.limit} %. ${signOff}` };
-  return usage.staleSeconds === undefined ? {}
-    : { notice: `Jauge : quotas illisibles pour l'instant, dernière lecture il y a ${usage.staleSeconds} s utilisée.` };
 }
 
 export function unavailable(error: unknown): string {

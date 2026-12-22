@@ -1,9 +1,10 @@
 import { Plugin } from "@opencode/plugin";
 import { homedir } from "node:os";
-import { assess, claudeUsage, codexUsage, GuardError, readCodex, unavailable } from "./limits.ts";
-import type { Usage, Verdict } from "./limits.ts";
+import { claudeUsage, codexUsage, GuardError, readCodex, unavailable } from "./limits.ts";
 import { commandPolicy } from "./policy.ts";
 import type { Policy } from "./policy.ts";
+import { assess, signOff } from "./usage.ts";
+import type { Usage, Verdict } from "./usage.ts";
 
 export default Plugin.define({
   id: "sygix.jauge",
@@ -98,7 +99,7 @@ export default Plugin.define({
         inFlight.set(key, reading);
       }
       try {
-        return assess(await reading, policy);
+        return assess(await reading, policy, id);
       } catch (error) {
         return { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error) };
       }
@@ -115,11 +116,12 @@ export default Plugin.define({
         const { stop, warning } = await check(event.model, policy);
         if (stop) throw new Error(stop);
         if (warning) {
-          event.system.push({ type: "text", text: warning });
+          const text = `${warning} ${signOff}`;
+          event.system.push({ type: "text", text });
           for (const tool of Object.keys(event.tools)) delete event.tools[tool];
           if (providerID === "claude-agent") {
             const loaded = event.options.claudeCodeInstructions;
-            event.options.claudeCodeInstructions = [loaded, warning].filter(Boolean).join("\n\n");
+            event.options.claudeCodeInstructions = [loaded, text].filter(Boolean).join("\n\n");
           }
         }
       }, scope);
