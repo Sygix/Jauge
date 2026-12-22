@@ -1,0 +1,69 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v bun >/dev/null || { echo '{\"systemMessage\":\"Jauge : Bun est introuvable, aucun seuil ne s’applique.\"}'; exit 0; }; exec bun --no-env-file --config=/dev/null \"$PLUGIN_ROOT/jauge.ts\" hook",
+            "timeout": 16,
+            "onFailure": "block",
+            "statusMessage": "Jauge : contrôle des quotas"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v bun >/dev/null || { echo '{\"systemMessage\":\"Jauge : Bun est introuvable, aucun seuil ne s’applique.\"}'; exit 0; }; exec bun --no-env-file --config=/dev/null \"$PLUGIN_ROOT/jauge.ts\" hook",
+            "timeout": 16,
+            "onFailure": "block",
+            "statusMessage": "Jauge : contrôle des quotas"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v bun >/dev/null || { echo '{\"systemMessage\":\"Jauge : Bun est introuvable, aucun seuil ne s’applique.\"}'; exit 0; }; exec bun --no-env-file --config=/dev/null \"$PLUGIN_ROOT/jauge.ts\" hook",
+            "timeout": 16,
+            "onFailure": "block",
+            "statusMessage": "Jauge : contrôle des quotas"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v bun >/dev/null || { echo '{\"systemMessage\":\"Jauge : Bun est introuvable, aucun seuil ne s’applique.\"}'; exit 0; }; exec bun --no-env-file --config=/dev/null \"$PLUGIN_ROOT/jauge.ts\" hook",
+            "timeout": 16,
+            "onFailure": "block",
+            "statusMessage": "Jauge : contrôle des quotas"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v bun >/dev/null || { echo '{\"systemMessage\":\"Jauge : Bun est introuvable, aucun seuil ne s’applique.\"}'; exit 0; }; exec bun --no-env-file --config=/dev/null \"$PLUGIN_ROOT/jauge.ts\" hook",
+            "timeout": 16,
+            "onFailure": "block",
+            "statusMessage": "Jauge : contrôle des quotas"
+          }
+        ]
+      }
+    ]
+  }
+}

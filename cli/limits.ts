@@ -18,9 +18,12 @@ const maxStaleMs = 5 * 60_000;
 
 export class GuardError extends Error {}
 
-export async function withRecentFallback(name: string, read: () => Promise<Usage>): Promise<Usage> {
+export async function withRecentFallback(name: string, read: () => Promise<Usage>, freshMs = 0): Promise<Usage> {
   const directory = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "jauge");
   const file = join(directory, `${createHash("sha256").update(name).digest("hex").slice(0, 16)}.json`);
+  const saved = await readFile(file, "utf8").then(JSON.parse).catch(() => null);
+  const age = () => Date.now() - saved?.readAt;
+  if (age() >= 0 && age() < freshMs) return saved.usage;
   try {
     const usage = await read();
     const temporary = `${file}.${process.pid}.${Date.now()}`;
@@ -31,10 +34,8 @@ export async function withRecentFallback(name: string, read: () => Promise<Usage
     return usage;
   } catch (error) {
     if (error instanceof GuardError) throw error;
-    const saved = await readFile(file, "utf8").then(JSON.parse).catch(() => null);
-    const age = Date.now() - saved?.readAt;
-    if (!(age >= 0 && age <= maxStaleMs)) throw error;
-    return { ...saved.usage, staleSeconds: Math.round(age / 1000) };
+    if (!(age() >= 0 && age() <= maxStaleMs)) throw error;
+    return { ...saved.usage, staleSeconds: Math.round(age() / 1000) };
   }
 }
 
@@ -57,15 +58,15 @@ async function readClaude(configDir?: string): Promise<Usage> {
   return parseClaudeUsage((await reading).stdout);
 }
 
-export function codexUsage(): Promise<Usage> {
-  return withRecentFallback(`codex:${process.env.CODEX_HOME ?? ""}`, readCodex);
+export function codexUsage(freshMs?: number): Promise<Usage> {
+  return withRecentFallback(`codex:${process.env.CODEX_HOME ?? ""}`, readCodex, freshMs);
 }
 
 type CodexCall = (method: string, params: object) => Promise<any>;
 
-async function withCodexServer<T>(cwd: string, options: string[], use: (call: CodexCall) => Promise<T>): Promise<T> {
-  const child = spawn(codexCommand, [...options, "app-server", "--listen", "stdio://"], {
-    cwd,
+async function withCodexServer<T>(use: (call: CodexCall) => Promise<T>): Promise<T> {
+  const child = spawn(codexCommand, ["app-server", "--listen", "stdio://"], {
+    cwd: tmpdir(),
     stdio: ["pipe", "pipe", "ignore"],
   });
   const lines = createInterface({ input: child.stdout });
@@ -113,7 +114,7 @@ async function withCodexServer<T>(cwd: string, options: string[], use: (call: Co
 }
 
 export function readCodex(): Promise<Usage> {
-  return withCodexServer(tmpdir(), [], async call => {
+  return withCodexServer(async call => {
     const { account } = await call("account/read", { refreshToken: false });
     if (account?.type !== "chatgpt") {
       throw new GuardError("Connecte Codex avec ton abonnement ChatGPT, sans clé API.");
@@ -127,25 +128,6 @@ export function readCodex(): Promise<Usage> {
       fiveHour: meters.find(meter => meter?.windowDurationMins === 300)?.usedPercent,
       week: meters.find(meter => meter?.windowDurationMins === 10_080)?.usedPercent,
       accountTag: createHash("sha256").update(account.email.toLowerCase()).digest("hex"),
-    };
-  });
-}
-
-export interface CodexSetup {
-  provider?: string | null;
-  hooks: { eventName: string; command?: string | null; enabled: boolean; trustStatus: string }[];
-}
-
-export function codexSetup(options: string[]): Promise<CodexSetup> {
-  const cwd = process.cwd();
-  return withCodexServer(cwd, options, async call => {
-    const [listed, settings] = await Promise.all([
-      call("hooks/list", { cwds: [cwd] }),
-      call("config/read", { includeLayers: false, cwd }),
-    ]);
-    return {
-      provider: settings.config.model_provider,
-      hooks: listed.data.flatMap((entry: { hooks: CodexSetup["hooks"] }) => entry.hooks),
     };
   });
 }

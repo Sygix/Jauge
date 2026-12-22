@@ -17,6 +17,10 @@ export function commandPolicy(args: string, current: Policy | null): { policy: P
   return { policy, text: describe(policy) };
 }
 
+export function promptCommand(prompt: string): string | undefined {
+  return /^(?:\/jauge(?!\S)|jauge(?=$|\s+(?:status|off|\d+)(?!\S)))(.*)$/is.exec(prompt.trim())?.[1];
+}
+
 function describe(policy: Policy | null): string {
   if (!policy) return "Jauge désactivée pour cette session.";
   const threshold = (value?: number) => value === undefined ? "95 % si disponible" : `${value} %`;

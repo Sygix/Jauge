@@ -1,0 +1,7 @@
+{
+  "name": "jauge",
+  "description": "Usage thresholds for Codex sessions, set by typing: jauge 80 40",
+  "license": "AGPL-3.0-or-later",
+  "repository": "https://github.com/Sygix/Jauge",
+  "hooks": "./hooks/codex.json"
+}
