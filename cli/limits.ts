@@ -96,62 +96,93 @@ export function codexUsage(): Promise<Usage> {
   return withRecentFallback(`codex:${process.env.CODEX_HOME ?? ""}`, readCodex);
 }
 
-export async function readCodex(): Promise<Usage> {
-  const child = spawn(codexCommand, ["app-server", "--listen", "stdio://"], {
-    cwd: tmpdir(),
+type CodexCall = (method: string, params: object) => Promise<any>;
+
+async function withCodexServer<T>(cwd: string, options: string[], use: (call: CodexCall) => Promise<T>): Promise<T> {
+  const child = spawn(codexCommand, [...options, "app-server", "--listen", "stdio://"], {
+    cwd,
     stdio: ["pipe", "pipe", "ignore"],
   });
   const lines = createInterface({ input: child.stdout });
+  const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
   let deadline: ReturnType<typeof setTimeout> | undefined;
-  let accountTag: string | undefined;
-  try {
-    const snapshot = await new Promise<any>((resolve, reject) => {
-      deadline = setTimeout(() => reject(Object.assign(new Error("Codex n'a pas répondu."), { killed: true })), 12_000);
-      child.once("error", reject);
-      child.once("exit", () => reject(new Error("Codex app-server s'est arrêté.")));
-      child.stdin.on("error", reject);
-      const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
-      lines.on("line", line => {
-        try {
-          const message = JSON.parse(line);
-          if (message.id !== 1 && message.id !== 2 && message.id !== 3) return;
-          if (message.error) throw new GuardError("Codex ne fournit pas les quotas. Vérifie sa connexion au compte ChatGPT.");
-          if (message.id === 1) {
-            send({ method: "initialized" });
-            send({ method: "account/read", id: 2, params: { refreshToken: false } });
-          } else if (message.id === 2) {
-            const account = message.result?.account;
-            if (account?.type !== "chatgpt" || !account.email) {
-              throw new GuardError("Connecte Codex avec ton abonnement ChatGPT, sans clé API.");
-            }
-            accountTag = createHash("sha256").update(account.email.toLowerCase()).digest("hex");
-            send({ method: "account/rateLimits/read", id: 3 });
-          } else {
-            resolve(message.result);
-          }
-        } catch (error) {
-          reject(error);
-        }
-      });
-      send({
-        method: "initialize", id: 1,
-        params: { clientInfo: { name: "jauge", version: "1" } },
-      });
+  let nextId = 0;
+  const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
+  const call: CodexCall = (method, params) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    pending.set(id, { resolve, reject });
+    send({ method, id, params });
+  });
+  const failure = new Promise<never>((_, reject) => {
+    deadline = setTimeout(
+      () => reject(Object.assign(new Error("Codex n'a pas répondu."), { killed: true })), 12_000);
+    child.once("error", reject);
+    child.once("exit", () => reject(new Error("Codex app-server s'est arrêté.")));
+    child.stdin.on("error", reject);
+    lines.on("line", line => {
+      try {
+        const message = JSON.parse(line);
+        const request = pending.get(message.id);
+        if (!request || message.method) return;
+        pending.delete(message.id);
+        if (message.error) request.reject(new Error(`Codex a refusé la requête : ${message.error.message}`));
+        else request.resolve(message.result);
+      } catch (error) {
+        reject(error);
+      }
     });
-    const main = snapshot?.rateLimitsByLimitId?.codex ?? snapshot?.rateLimits;
-    if (main?.limitId !== "codex") throw new GuardError("Quota Codex introuvable sur ce compte.");
-    const meters: ({ windowDurationMins: number; usedPercent: number } | null | undefined)[] = [main.primary, main.secondary];
-    return {
-      fiveHour: meters.find(meter => meter?.windowDurationMins === 300)?.usedPercent,
-      week: meters.find(meter => meter?.windowDurationMins === 10_080)?.usedPercent,
-      accountTag,
-    };
+  });
+  const session = async () => {
+    await call("initialize", { clientInfo: { name: "jauge", version: "1" } });
+    send({ method: "initialized" });
+    return use(call);
+  };
+  try {
+    return await Promise.race([session(), failure]);
   } finally {
     clearTimeout(deadline);
     lines.close();
     child.stdin.destroy();
     child.kill();
   }
+}
+
+export function readCodex(): Promise<Usage> {
+  return withCodexServer(tmpdir(), [], async call => {
+    const { account } = await call("account/read", { refreshToken: false });
+    if (account?.type !== "chatgpt") {
+      throw new GuardError("Connecte Codex avec ton abonnement ChatGPT, sans clé API.");
+    }
+    if (!account.email) throw new GuardError("Codex n'indique pas l'email de ce compte ChatGPT.");
+    const snapshot = await call("account/rateLimits/read", {});
+    const main = snapshot?.rateLimitsByLimitId?.codex ?? snapshot?.rateLimits;
+    if (main?.limitId !== "codex") throw new GuardError("Quota Codex introuvable sur ce compte.");
+    const meters: ({ windowDurationMins: number; usedPercent: number } | null | undefined)[] = [main.primary, main.secondary];
+    return {
+      fiveHour: meters.find(meter => meter?.windowDurationMins === 300)?.usedPercent,
+      week: meters.find(meter => meter?.windowDurationMins === 10_080)?.usedPercent,
+      accountTag: createHash("sha256").update(account.email.toLowerCase()).digest("hex"),
+    };
+  });
+}
+
+export interface CodexSetup {
+  provider?: string | null;
+  hooks: { eventName: string; command?: string | null; enabled: boolean; trustStatus: string }[];
+}
+
+export function codexSetup(options: string[]): Promise<CodexSetup> {
+  const cwd = process.cwd();
+  return withCodexServer(cwd, options, async call => {
+    const [listed, settings] = await Promise.all([
+      call("hooks/list", { cwds: [cwd] }),
+      call("config/read", { includeLayers: false, cwd }),
+    ]);
+    return {
+      provider: settings.config.model_provider,
+      hooks: listed.data.flatMap((entry: { hooks: CodexSetup["hooks"] }) => entry.hooks),
+    };
+  });
 }
 
 export function assess(usage: Usage, policy: Policy): Verdict {

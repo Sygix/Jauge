@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { codexEvents, codexOptions, codexProblem } from "./codex.ts";
 import { assess, GuardError, withRecentFallback } from "./limits.ts";
 import { commandPolicy } from "./policy.ts";
 
@@ -40,6 +41,27 @@ test("assess watches an unset weekly counter at 95 %", () => {
 
 test("assess includes Claude model-specific weekly counters", () => {
   assert.match(assess({ fiveHour: 10, week: 10, scoped: [41] }, policy).stop ?? "", /spécifique/);
+});
+
+test("codexOptions keeps configuration options and refuses unmonitored modes", () => {
+  assert.deepEqual(
+    codexOptions(["exec", "-c", "model=\"x\"", "--config=a=1", "-cb=2", "--enable", "memories", "--", "--oss"]),
+    ["-c", "model=\"x\"", "--config", "a=1", "-c", "b=2", "--enable", "memories"]);
+  for (const args of [["--oss"], ["--remote=ws://x"], ["-p", "work"], ["--profile=work"], ["--ignore-user-config"],
+    ["-c", "hooks.PreToolUse=[]"], ["-cmodel_provider=x"], ["--config=features.hooks=false"], ["--disable", "hooks"],
+    ["--disable=hooks"], ["--enable", "goals"]]) {
+    assert.throws(() => codexOptions(args), /surveillance de Codex impossible/, args.join(" "));
+  }
+});
+
+test("codexProblem requires loaded and approved hooks", () => {
+  const hooks = (trustStatus: string) => codexEvents.map(event => (
+    { eventName: event[0]!.toLowerCase() + event.slice(1), command: "jauge", enabled: true, trustStatus }));
+  assert.deepEqual(codexProblem({ hooks: hooks("trusted") }, "jauge", ["exec"]), {});
+  assert.ok(codexProblem({ hooks: hooks("untrusted") }, "jauge", []).notice);
+  assert.ok(codexProblem({ hooks: hooks("modified") }, "jauge", ["exec", "hi"]).refusal);
+  assert.ok(codexProblem({ hooks: hooks("trusted").slice(1) }, "jauge", []).refusal);
+  assert.ok(codexProblem({ provider: "ollama", hooks: hooks("trusted") }, "jauge", []).refusal);
 });
 
 const previousCache = process.env.XDG_CACHE_HOME;

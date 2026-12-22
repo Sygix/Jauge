@@ -19,7 +19,8 @@ export default Plugin.define({
       const saved = await ctx.storage.get(`session:${sessionID}`) as { policy: Policy | null } | undefined;
       if (saved) return saved.policy;
       const session = await ctx.session.get({ sessionID });
-      return session.parentID ? policyFor(session.parentID) : null;
+      const origin = session.parentID ?? session.fork?.sessionID;
+      return origin ? policyFor(origin) : null;
     }
 
     await ctx.command.transform(editor => editor.add({
@@ -62,6 +63,7 @@ export default Plugin.define({
       },
     }));
     const providerIds = ["claude-agent", "openai"] as const;
+    const meteredTools = new Set(["generate_image", "generate_video", "classify", "websearch"]);
     const readUsage = async (providerId: string, modelId: string): Promise<Usage> => {
       if (providerId === "openai") {
         const key = await openAiSetupKey();
@@ -115,7 +117,10 @@ export default Plugin.define({
         if (warning) {
           event.system.push({ type: "text", text: warning });
           for (const tool of Object.keys(event.tools)) delete event.tools[tool];
-          event.options.maxTokens = Math.min(event.options.maxTokens ?? 512, 512);
+          if (providerID === "claude-agent") {
+            const loaded = event.options.claudeCodeInstructions;
+            event.options.claudeCodeInstructions = [loaded, warning].filter(Boolean).join("\n\n");
+          }
         }
       }, scope);
       for (const name of ["compaction", "generate"] as const) {
@@ -125,9 +130,22 @@ export default Plugin.define({
           if (stop) throw new Error(stop);
         }, scope);
       }
-      await ctx.session.hook("retry", async event => {
-        if (await policyFor(event.sessionID)) event.decision = { retry: false };
-      }, scope);
     }
+
+    await ctx.tool.hook("execute.before", async event => {
+      if (!meteredTools.has(event.tool)) return;
+      const policy = await policyFor(event.sessionID);
+      if (!policy) return;
+      const { model } = await ctx.session.get({ sessionID: event.sessionID });
+      if (!model || !providerIds.some(id => id === model.providerID)) return;
+      const { stop } = await check(model, policy);
+      if (stop) throw new Error(stop);
+    });
+    await ctx.tool.hook("execute.after", async event => {
+      if (event.tool !== "opencode_session_create" || event.status !== "completed") return;
+      const { sessionID } = (event.result.output ?? {}) as { sessionID?: string };
+      const policy = await policyFor(event.sessionID);
+      if (sessionID && policy) await ctx.storage.set(`session:${sessionID}`, { policy: { ...policy } });
+    });
   },
 });

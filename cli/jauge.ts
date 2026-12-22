@@ -2,7 +2,8 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { assess, claudeUsage, codexCommand, codexUsage, GuardError, unavailable } from "./limits.ts";
+import { codexEvents, codexOptions, codexProblem } from "./codex.ts";
+import { assess, claudeUsage, codexCommand, codexSetup, codexUsage, GuardError, unavailable } from "./limits.ts";
 import type { Verdict } from "./limits.ts";
 import type { Policy } from "./policy.ts";
 
@@ -18,6 +19,11 @@ async function hook(policy: Policy | null, client?: string) {
     verdict = assess(await (client === "codex" ? codexUsage() : claudeUsage()), policy);
   } catch (error) {
     verdict = { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error) };
+  }
+  if (client === "codex" && event === "SubagentStart" && verdict.stop) {
+    console.error(verdict.stop);
+    process.exitCode = 1;
+    return;
   }
   if (client === "codex" && event === "PostToolUse") {
     const notice = verdict.warning ?? verdict.stop;
@@ -101,14 +107,14 @@ async function main() {
     policy.fiveHour = percent(values["five-hour"] ?? "80", "--five-hour");
   }
   if (values.week !== undefined) policy.week = percent(values.week, "--week");
-  if (agentArgs.some(arg => /^--(remote|cloud|oss)(=|$)/.test(arg))) {
-    throw new Error("Jauge exige un Codex local connecté via ChatGPT.");
-  }
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  const command = `${quote(process.execPath)} --no-env-file --config=/dev/null ${quote(script)} hook codex`;
-  const entry = `[{ hooks = [{ type = "command", command = ${JSON.stringify(command)}, timeout = 16 }] }]`;
-  const overrides = ["UserPromptSubmit", "PreCompact", "PreToolUse", "PostToolUse"]
-    .flatMap(event => ["-c", `hooks.${event}=${entry}`]);
+  const command = `bun --no-env-file --config=/dev/null ${quote(script)} hook codex`;
+  const entry = `[{ hooks = [{ type = "command", command = ${JSON.stringify(command)}, timeout = 16, onFailure = "block" }] }]`;
+  const overrides = [...codexEvents.flatMap(event => ["-c", `hooks.${event}=${entry}`]), "-c", "features.goals=false"];
+  const setup = await codexSetup([...codexOptions(agentArgs), ...overrides]);
+  const { refusal, notice } = codexProblem(setup, command, agentArgs);
+  if (refusal) throw new Error(refusal);
+  if (notice) console.error(notice);
   launch(codexCommand, ["--no-daemon", ...overrides, ...agentArgs], {
     ...process.env, JAUGE_POLICY: JSON.stringify(policy),
   });
