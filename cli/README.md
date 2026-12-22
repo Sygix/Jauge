@@ -4,7 +4,7 @@ Garde-fou local et optionnel pour Claude Code, OpenCode V2 et le CLI Codex. Il n
 
 ## Installation locale
 
-Depuis `cli/usage-guard` :
+Depuis `cli/` :
 
 ```bash
 npm link
@@ -12,7 +12,7 @@ claude plugin marketplace add "$PWD" --scope user
 claude plugin install usage-guard@usage-guard-local --scope user
 ```
 
-Pour OpenCode, ajoute le chemin absolu de `cli/usage-guard` au tableau `plugins` de ta configuration utilisateur `opencode.json(c)`. Pour utiliser le CLI Codex ou les compteurs ChatGPT dans OpenCode, installe le CLI Codex officiel sur ton `PATH`.
+Pour OpenCode, ajoute le chemin absolu de `cli/` au tableau `plugins` de ta configuration utilisateur `opencode.json(c)`. Pour utiliser le CLI Codex ou les compteurs ChatGPT dans OpenCode, installe le CLI Codex officiel sur ton `PATH`.
 
 ## Utilisation
 
