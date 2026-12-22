@@ -95,7 +95,7 @@ async function main() {
   if (values.week !== undefined) policy.week = percent(values.week, "--week");
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   const command = `bun --no-env-file --config=/dev/null ${quote(script)} hook codex`;
-  const entry = `[{ hooks = [{ type = "command", command = ${JSON.stringify(command)}, timeout = 16, onFailure = "block" }] }]`;
+  const entry = `[{ hooks = [{ type = "command", command = ${JSON.stringify(command)}, timeout = 16, onFailure = "block", statusMessage = "Jauge : contrôle des quotas" }] }]`;
   const overrides = [...codexEvents.flatMap(event => ["-c", `hooks.${event}=${entry}`]), "-c", "features.goals=false"];
   const setup = await codexSetup([...codexOptions(agentArgs), ...overrides]);
   const { refusal, notice } = codexProblem(setup, command, agentArgs);

@@ -120,7 +120,7 @@ jauge codex --five-hour 80 --week 40
 
 Codex CLI has no equivalent custom slash command, so thresholds are chosen at launch.
 
-**Approve the hooks.** Codex silently skips hooks you have not approved, so no threshold applies until you do. On the first `jauge codex`, approve them when Codex opens, or in `/hooks`. An update of Jauge can require a new approval. Before each launch Jauge checks them: it warns you in interactive mode, and refuses `exec` and `review`.
+**Approve the hooks.** Codex silently skips hooks you have not approved, so no threshold applies until you do. On the first `jauge codex`, approve them when Codex opens, or in `/hooks`: they are named "Jauge : contrôle des quotas". An update of Jauge can require a new approval. Before each launch Jauge checks them: it warns you in interactive mode, and refuses `exec` and `review`.
 
 Jauge also:
 
