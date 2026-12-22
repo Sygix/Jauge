@@ -42,7 +42,7 @@ For OpenCode, add the absolute path of that `cli/` directory to `plugins` in `~/
 }
 ```
 
-ChatGPT usage, in Codex CLI or in OpenCode, is read through the official Codex CLI: `bun add --global @openai/codex` if `codex` is not on your `PATH`.
+ChatGPT usage, in Codex CLI or in OpenCode, is read through the official Codex CLI. If `codex` is not on your `PATH`, install it with the package manager you already use for such tools, for example `brew install --cask codex` or `mise use --global codex`. Without one, `bun add --global @openai/codex` works too, but Bun's global folder (`bun pm bin --global`) must then be on your `PATH`.
 
 ## Update
 
@@ -62,8 +62,8 @@ Read this whole section first. Then follow **Install** or **Update**, depending 
 
 1. For OpenCode and Codex CLI, check that `bun --version` is 1.3 or later. If not, stop, and ask the user before installing or upgrading Bun.
 2. Run the matching commands from [Install manually](#install-manually). If `~/.local/share/jauge` or `~/.local/bin/jauge` exists but is not Jauge, stop and ask.
-3. For OpenCode, edit the existing user configuration: keep its comments and other entries, write the absolute path (no `~`), and do not add a duplicate. For OpenCode or Codex CLI, check that `codex --version` works; if it does not, ask the user before installing it.
-4. Verify. Claude Code: `claude plugin list` shows `jauge@jauge` enabled. OpenCode: the configured path contains `index.ts`. OpenCode and Codex CLI: `command -v jauge` finds the command.
+3. For OpenCode, edit the existing user configuration: keep its comments and other entries, write the absolute path (no `~`), and do not add a duplicate. For OpenCode or Codex CLI, check that `codex --version` works. If it does not, ask the user before installing it, use the package manager that already manages their other tools, then check that `command -v codex` finds it.
+4. Verify. Claude Code: `claude plugin list` shows `jauge@jauge` enabled. OpenCode: the configured path contains `index.ts`. OpenCode and Codex CLI: `command -v jauge` finds the command, and `jauge usage claude` or `jauge usage codex`, depending on the subscription used, prints percentages. A `staleSeconds` field means that this read failed and an older one was used. If Codex is not signed in yet, leave that check to the user.
 5. Report what you changed, then give the user the steps you must not do for them:
    - Claude Code: `/reload-plugins`, then `/jauge 80 40`.
    - OpenCode: `/reload`; with a ChatGPT sign-in, `jauge codex-login` in another terminal, then `/jauge setup confirm`; then `/jauge 80 40`.
