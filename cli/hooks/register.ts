@@ -113,8 +113,11 @@ export const register: Register = on => {
     if (e.props.isErrored || !rows.length) return next(e);
     return h(Box, { flexDirection: "column" },
       h(Text, { weight: "semibold" }, title),
-      ...rows.map(row => h(Text, { mono: true, wrap: "truncate-end" },
-        ...splitRow(row).map(({ text, tone }) => h(Text, tone ? { color: tone } : {}, text))))) as RenderElement;
+      ...rows.map(row => {
+        const parts = splitRow(row);
+        return h(Text, parts.length > 1 ? { mono: true, wrap: "truncate-end" } : {},
+          ...parts.map(({ text, tone }) => h(Text, tone ? { color: tone } : {}, text)));
+      })) as RenderElement;
   });
 
   on("turn.step", async function* ($, e, next) {

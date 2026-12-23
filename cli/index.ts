@@ -58,7 +58,7 @@ export default Plugin.define({
             } else if (model?.providerID === "openai") {
               const key = await openAiSetupKey().catch(() => undefined);
               if (!key || !(await ctx.storage.get(key))) {
-                text += ". Les appels OpenAI sont bloqués en attendant `/jauge setup`.";
+                text += "\nLes appels OpenAI sont bloqués en attendant `/jauge setup`.";
               }
             }
           }

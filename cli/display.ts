@@ -24,7 +24,7 @@ export function usageTable(usage: Usage, policy: Policy): string {
 
 function inlineUsage(usage: Usage, policy: Policy): string {
   return readingsOf(usage, policy)
-    .map(({ label, used, limit }) => `${label} ${isKnown(used) ? used : "?"}/${limit} %`)
+    .map(({ label, used, limit }) => `${label} : ${isKnown(used) ? `${used} %` : "non communiqué"} (seuil ${limit} %)`)
     .join(", ");
 }
 
@@ -47,9 +47,9 @@ export function unreadableStatus(cause: string, last: Report | undefined, policy
 }
 
 export function unreadableStop(cause: string, last: Report | undefined, policy: Policy, now: number): string {
-  const reading = last ? `Dernière lecture ${describeAge(now - last.readAt)} : ${inlineUsage(last.usage, policy)}.`
+  const reading = last ? `Dernière lecture ${describeAge(now - last.readAt)}, ${inlineUsage(last.usage, policy)}.`
     : "Aucune lecture précédente.";
-  return `Jauge : quotas illisibles (${cause}), travail bloqué. ${reading} Réessaie ou désactive la jauge.`;
+  return `Jauge : quotas illisibles (${cause}), travail bloqué. ${reading} Réessaie, ou tape « jauge off » pour désactiver.`;
 }
 
 export function splitRow(line: string): { text: string; tone?: Tone }[] {

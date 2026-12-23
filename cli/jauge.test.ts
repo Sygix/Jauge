@@ -107,7 +107,7 @@ test("a block on unreadable usage shows the last reading and the thresholds", as
   setSystemTime(start + 65 * 60_000);
   const failure = await withRecentFallback("claude", fail).catch(error => error);
   assert.equal(unavailable(failure, policy),
-    "Jauge : quotas illisibles (délai dépassé), travail bloqué. Dernière lecture il y a 1 h 5 min : 5 h 23/80 %, semaine 10/40 %. Réessaie ou désactive la jauge.");
+    "Jauge : quotas illisibles (délai dépassé), travail bloqué. Dernière lecture il y a 1 h 5 min, 5 h : 23 % (seuil 80 %), semaine : 10 % (seuil 40 %). Réessaie, ou tape « jauge off » pour désactiver.");
   assert.equal(await usageStatus(async () => { throw failure; }, policy), [
     "Jauge active · quotas illisibles (délai dépassé), travail bloqué",
     "Dernière lecture il y a 1 h 5 min :",
@@ -131,4 +131,9 @@ test("colors only touch the mark and the bar", () => {
     "Jauge active\n\x1b[33m▲\x1b[39m 5 h  \x1b[33m████████░░\x1b[39m   76 % · seuil 80 %");
   assert.equal(withDots(row), row.replace("▲", "🟠"));
   assert.equal(splitRow(row).map(({ text }) => text).join(""), row);
+});
+
+test("a sign-in problem keeps the thresholds visible", async () => {
+  const text = await usageStatus(async () => { throw new GuardError("Connecte Codex."); }, policy);
+  assert.equal(text, "Jauge active · seuils : 5 h 80 %, semaine 40 %\nTravail bloqué : Connecte Codex.");
 });
