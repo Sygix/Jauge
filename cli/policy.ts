@@ -66,7 +66,7 @@ export function agentPolicy(input: unknown, saved: Saved): Update {
 
 export const agentTool = {
   name: "thresholds",
-  description: "Read this session's usage of the subscription limits, or set the percentages at which Jauge stops the work. Call it without input to read. Set or lower a threshold only when the user asks for it. This also works while Jauge is off: setting a threshold starts it. You cannot raise an active threshold or turn Jauge off: the user does that with the jauge command.",
+  description: "Read this session's usage, thresholds, blocking quotas and reset times, or set the percentages at which Jauge stops the work. Call it without input to read. Set or lower a threshold only when the user asks for it. This also works while Jauge is off: setting a threshold starts it. Only the user's jauge command can raise a threshold, turn Jauge off, or arm automatic resumption.",
   inputSchema: {
     type: "object",
     properties: {

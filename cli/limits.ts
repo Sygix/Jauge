@@ -9,8 +9,9 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { activeStatus, unreadableStatus, unreadableStop } from "./display.ts";
 import { describe } from "./policy.ts";
+import { claudeAccount } from "./resume.ts";
 import type { Policy } from "./policy.ts";
-import { claudeUsageArgs, parseClaudeUsage } from "./usage.ts";
+import { claudeUsageArgs, parseClaudeUsage, resetTime } from "./usage.ts";
 import type { Report, Usage } from "./usage.ts";
 
 const exec = promisify(execFile);
@@ -35,19 +36,20 @@ export async function withRecentFallback(name: string, read: () => Promise<Usage
   const file = join(directory, `${createHash("sha256").update(name).digest("hex").slice(0, 16)}.json`);
   const saved = await readFile(file, "utf8").then(JSON.parse).catch(() => null);
   const age = () => Date.now() - saved?.readAt;
-  if (age() >= 0 && age() < freshMs) return saved.usage;
+  if (age() >= 0 && age() < freshMs) return { ...saved.usage, readAt: saved.readAt };
   try {
     const usage = await read();
+    const readAt = Date.now();
     const temporary = `${file}.${process.pid}.${Date.now()}`;
     await mkdir(directory, { recursive: true, mode: 0o700 })
-      .then(() => writeFile(temporary, JSON.stringify({ readAt: Date.now(), usage }), { mode: 0o600 }))
+      .then(() => writeFile(temporary, JSON.stringify({ readAt, usage }), { mode: 0o600 }))
       .then(() => rename(temporary, file))
       .catch(() => {});
-    return usage;
+    return { ...usage, readAt };
   } catch (error) {
     if (error instanceof GuardError) throw error;
     if (!(age() >= 0 && age() <= maxStaleMs)) throw new ReadError(error, saved?.usage ? saved : undefined);
-    return { ...saved.usage, staleSeconds: Math.round(age() / 1000) };
+    return { ...saved.usage, readAt: saved.readAt, staleSeconds: Math.round(age() / 1000) };
   }
 }
 
@@ -57,11 +59,18 @@ export function claudeUsage(configDir?: string): Promise<Usage> {
     readClaude(configDir).catch(() => readClaude(configDir)));
 }
 
+export async function claudeAccountAt(configDir?: string): Promise<string | undefined> {
+  const { stdout } = await exec("claude", ["auth", "status", "--json"], {
+    cwd: tmpdir(), timeout: 3000,
+    env: { ...process.env, ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}) },
+  });
+  return claudeAccount(stdout);
+}
+
 async function readClaude(configDir?: string): Promise<Usage> {
-  const isDefaultFolder = configDir === join(homedir(), ".claude");
   const reading = exec("claude", claudeUsageArgs, {
     cwd: tmpdir(),
-    env: { ...process.env, ...(configDir && !isDefaultFolder ? { CLAUDE_CONFIG_DIR: configDir } : {}) },
+    env: { ...process.env, ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}) },
     timeout: 10_000,
     maxBuffer: 2 * 1024 * 1024,
   });
@@ -111,7 +120,7 @@ async function withCodexServer<T>(use: (call: CodexCall) => Promise<T>): Promise
     });
   });
   const session = async () => {
-    await call("initialize", { clientInfo: { name: "jauge", version: "1" } });
+    await call("initialize", { clientInfo: { name: "jauge", version: "1" }, capabilities: { experimentalApi: true } });
     send({ method: "initialized" });
     return use(call);
   };
@@ -127,7 +136,7 @@ async function withCodexServer<T>(use: (call: CodexCall) => Promise<T>): Promise
 
 export function readCodex(): Promise<Usage> {
   return withCodexServer(async call => {
-    const { account } = await call("account/read", { refreshToken: false });
+    const { account, workspaceRouting } = await call("account/read", { refreshToken: false });
     if (account?.type !== "chatgpt") {
       throw new GuardError("Connecte Codex avec ton abonnement ChatGPT, sans clé API.");
     }
@@ -135,11 +144,21 @@ export function readCodex(): Promise<Usage> {
     const snapshot = await call("account/rateLimits/read", {});
     const main = snapshot?.rateLimitsByLimitId?.codex ?? snapshot?.rateLimits;
     if (main?.limitId !== "codex") throw new GuardError("Quota Codex introuvable sur ce compte.");
-    const meters: ({ windowDurationMins: number; usedPercent: number } | null | undefined)[] = [main.primary, main.secondary];
+    const meters: ({ windowDurationMins: number; usedPercent: number; resetsAt?: number } | null | undefined)[] = [main.primary, main.secondary];
+    const fiveHour = meters.find(meter => meter?.windowDurationMins === 300);
+    const week = meters.find(meter => meter?.windowDurationMins === 10_080);
+    const workspace = workspaceRouting?.chatgptAccountId;
     return {
-      fiveHour: meters.find(meter => meter?.windowDurationMins === 300)?.usedPercent,
-      week: meters.find(meter => meter?.windowDurationMins === 10_080)?.usedPercent,
+      fiveHour: fiveHour?.usedPercent,
+      week: week?.usedPercent,
+      resetsAt: {
+        fiveHour: resetTime((fiveHour?.resetsAt ?? 0) * 1000),
+        week: resetTime((week?.resetsAt ?? 0) * 1000),
+      },
       accountTag: createHash("sha256").update(account.email.toLowerCase()).digest("hex"),
+      ...(typeof workspace === "string" && workspace ? {
+        workspaceTag: createHash("sha256").update(workspace).digest("hex"),
+      } : {}),
     };
   });
 }

@@ -1,5 +1,5 @@
 import type { Policy } from "./policy.ts";
-import { isKnown, readingsOf } from "./usage.ts";
+import { isKnown, readingsOf, warningBoundary } from "./usage.ts";
 import type { Report, Usage } from "./usage.ts";
 
 export type Tone = "success" | "warning" | "error";
@@ -15,7 +15,7 @@ export function usageTable(usage: Usage, policy: Policy): string {
   return readings.map(({ label, used, limit }) => {
     const name = label.padEnd(width);
     if (!isKnown(used)) return `? ${name}  ${"░".repeat(barWidth)}  non communiqué · seuil ${limit} %`;
-    const mark = used >= limit ? "■" : used >= limit - policy.margin ? "▲" : "●";
+    const mark = used >= limit ? "■" : used >= warningBoundary(limit, policy.margin) ? "▲" : "●";
     const filled = Math.min(barWidth, Math.ceil(used / 100 * barWidth));
     const bar = "█".repeat(filled) + "░".repeat(barWidth - filled);
     return `${mark} ${name}  ${bar}  ${String(used).padStart(3)} % · seuil ${limit} %`;
@@ -37,7 +37,11 @@ function describeAge(ms: number): string {
 export function activeStatus(usage: Usage, policy: Policy): string {
   const stale = usage.staleSeconds === undefined ? ""
     : ` · quotas illisibles, lecture d'il y a ${usage.staleSeconds} s`;
-  return `Jauge active${stale}\n${usageTable(usage, policy)}`;
+  const resets = readingsOf(usage, policy).map(({ label, resetsAt }) =>
+    `${label} : ${resetsAt ? new Date(resetsAt).toISOString() : "inconnue"}`);
+  const reading = usage.readAt === undefined ? "" : `Relevé : ${new Date(usage.readAt).toISOString()}`;
+  return [`Jauge active${stale}`, usageTable(usage, policy), resets.length && `Resets (UTC) · ${resets.join(" · ")}`, reading]
+    .filter(Boolean).join("\n");
 }
 
 export function unreadableStatus(cause: string, last: Report | undefined, policy: Policy, now: number): string {

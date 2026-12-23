@@ -7,6 +7,7 @@ import { splitRow, usageTable, withAnsi, withDots } from "./display.ts";
 import { parseCommand } from "./command.ts";
 import { GuardError, unavailable, usageStatus, withRecentFallback } from "./limits.ts";
 import { agentPolicy, commandPolicy, promptCommand } from "./policy.ts";
+import { hasWorkLeft, Resume, unconfirmed } from "./resume.ts";
 import { assess, parseClaudeUsage } from "./usage.ts";
 
 const policy = { fiveHour: 80, week: 40, margin: 5 };
@@ -23,6 +24,7 @@ test("thresholds can be written the way they are spoken", () => {
     ["semaine soixante et onze", set(undefined, 71)], ["week 100", set(undefined, 100)],
     ["", { action: "status" }], ["statut", { action: "status" }],
     ["on", { action: "on" }], ["Réactive", { action: "on" }], ["OFF", { action: "off" }],
+    ["reprise on", { action: "resumeOn" }], ["reprise off", { action: "resumeOff" }],
     ["90 pour-cent", set(90)], ["quatre-vingt-dix pour  cent", set(90)], ["90 pour\u00a0cent", set(90)], ["90 pour 100", set(90)],
     ["soixante-onze", set(71)], ["vingt-un", set(21)], ["quatre-vingt-et-un", set(81)], ["quatre-vingt-onze", set(91)],
     ["5 heures 90 %. Semaine 80 %.", set(90, 80)],
@@ -85,12 +87,14 @@ test("a model-specific weekly limit only applies to that model", () => {
 });
 
 test("parseClaudeUsage reads the usage report and rejects a model turn", () => {
-  const limits = [{ kind: "session", percent: 11 }, { kind: "weekly_all", percent: 35 },
-    { kind: "weekly_scoped", percent: 39, scope: { model: { display_name: "Fable" } } }];
+  const reset = "2026-10-10T16:29:59.777506+00:00";
+  const limits = [{ kind: "session", percent: 11, resets_at: reset }, { kind: "weekly_all", percent: 35, resets_at: "invalid" },
+    { kind: "weekly_scoped", percent: 39, resets_at: reset, scope: { model: { display_name: "Fable" } } }];
   const output = (turns: number) => [{ type: "assistant", usage_report: { rate_limits: { limits } } },
     { type: "result", subtype: "success", num_turns: turns, total_cost_usd: 0 }].map(line => JSON.stringify(line)).join("\n");
   assert.deepEqual(parseClaudeUsage(output(0)),
-    { fiveHour: 11, week: 35, models: [{ name: "Fable", percent: 39 }], credits: undefined });
+    { fiveHour: 11, week: 35, resetsAt: { fiveHour: Date.parse(reset), week: undefined },
+      models: [{ name: "Fable", percent: 39, resetsAt: Date.parse(reset) }], credits: undefined });
   assert.throws(() => parseClaudeUsage(output(1)));
 });
 
@@ -101,9 +105,121 @@ test("promptCommand only catches Jauge commands", () => {
   assert.equal(promptCommand("/jauge typo")?.trim(), "typo");
   assert.equal(promptCommand("Jauge 5 heures 90 %")?.trim(), "5 heures 90 %");
   assert.equal(promptCommand("jauge on")?.trim(), "on");
+  assert.equal(promptCommand("jauge reprise on")?.trim(), "reprise on");
   for (const prompt of ["Jauge les deux.", "jauge un", "jauge trois", "jauge sur 10", "jauge active ?", "jauge semaine de tests", "jauge les performances", "jauge offre", "/jaugeage", "explique jauge 80"]) {
     assert.equal(promptCommand(prompt), undefined, prompt);
   }
+});
+
+test("resumption waits for both windows and re-arms when the same task hits a later threshold", async () => {
+  const now = 1_798_000_000_000;
+  const quota = (fiveHour: number, week: number) => ({
+    usage: { fiveHour, week, resetsAt: { fiveHour: now + 3_600_000, week: now + 86_400_000 } },
+    account: "same-account", policy, model: "test",
+  });
+  const resume = new Resume();
+  assert.match(resume.command("resumeOn", policy), /armée/);
+  resume.admit(resume.admissionKey);
+  let reading = quota(80, 40);
+  assert.equal(resume.hold(reading, assess(reading.usage, policy)), true);
+  assert.match(resume.status(), /5 h .*semaine/);
+
+  let tick: (() => Promise<void>) | undefined;
+  let scheduledDelay = 0;
+  let submitted = 0;
+  resume.watch((delay, callback) => {
+    scheduledDelay = delay;
+    tick = callback;
+    return () => { tick = undefined; };
+  }, async () => reading, async () => {
+    submitted++;
+    resume.admit(resume.admissionKey);
+    return "sent";
+  }, () => {}, () => now);
+  assert.equal(scheduledDelay, 86_401_000);
+
+  reading = quota(1, 40);
+  assert.match(resume.manualVerdict(reading).stop ?? "", /semaine/);
+  await tick!();
+  assert.equal(submitted, 0);
+  reading = quota(1, 36);
+  await tick!();
+  assert.equal(submitted, 0);
+  reading = quota(1, 2);
+  await tick!();
+  assert.equal(submitted, 1);
+  assert.equal(resume.phase, "running");
+  assert.equal(resume.pause, undefined);
+  reading = quota(80, 3);
+  assert.equal(resume.hold(reading, assess(reading.usage, policy)), true);
+  assert.match(resume.manualVerdict(reading).stop ?? "", /5 h/);
+});
+
+test("manual progress cancels an in-flight resumption check; stale or missing readings never lift the pause", async () => {
+  const resume = new Resume();
+  const blocked = {
+    usage: { fiveHour: 90, week: 50 }, account: "account", model: "test", policy: { fiveHour: 80, margin: 5 },
+  };
+  assert.match(resume.command("resumeOn", null), /définis/);
+  resume.command("resumeOn", blocked.policy);
+  resume.admit(resume.admissionKey);
+  resume.hold(blocked, assess(blocked.usage, blocked.policy));
+  assert.equal(resume.manualVerdict({ ...blocked, usage: { fiveHour: 10 } }).stop, unconfirmed);
+  assert.equal(resume.manualVerdict({ ...blocked, usage: { fiveHour: 10, week: 5, staleSeconds: 0 } }).stop, unconfirmed);
+
+  const fresh = { ...blocked, usage: { fiveHour: 10, week: 5 } };
+  const pending = Promise.withResolvers<typeof fresh>();
+  let tick: (() => Promise<void>) | undefined;
+  let submitted = false;
+  resume.watch((_, callback) => { tick = callback; return () => {}; }, () => pending.promise,
+    async () => { submitted = true; return "sent"; }, () => {});
+  const checking = tick!();
+  assert.equal(resume.manualVerdict(fresh).stop, undefined);
+  resume.admit(resume.admissionKey);
+  pending.resolve(fresh);
+  await checking;
+  assert.equal(submitted, false);
+  assert.equal(resume.phase, "running");
+  assert.equal(hasWorkLeft("Tests à finir.\n[JAUGE: TRAVAIL RESTANT]\n"), true);
+  assert.equal(hasWorkLeft("[JAUGE: TRAVAIL RESTANT]\nTâche terminée."), false);
+});
+
+test("a change of account cancels a paused task", async () => {
+  const resume = new Resume();
+  const check = { usage: { fiveHour: 81, week: 10 }, account: "original", policy, model: "test" };
+  resume.command("resumeOn", policy);
+  resume.admit(resume.admissionKey);
+  resume.hold(check, assess(check.usage, policy));
+  let tick: (() => Promise<void>) | undefined;
+  let notice = "";
+  resume.watch((_, callback) => { tick = callback; return () => {}; },
+    async () => ({ ...check, account: "different", usage: { fiveHour: 0, week: 0 } }),
+    async () => { throw new Error("should not submit"); }, text => { notice = text; });
+  await tick!();
+  assert.equal(resume.phase, "off");
+  assert.match(notice, /compte ou le modèle a changé/);
+});
+
+test("a deferred submission keeps its pause and a 1% threshold can resume at zero", async () => {
+  const resume = new Resume();
+  const policy = { fiveHour: 1, margin: 5 };
+  const check = { usage: { fiveHour: 1 }, account: "account", policy, model: "test" };
+  resume.command("resumeOn", policy);
+  resume.admit(resume.admissionKey);
+  assert.equal(resume.hold(check, assess(check.usage, policy)), true);
+  const key = resume.admissionKey;
+  let tick: (() => Promise<void>) | undefined;
+  let attempts = 0;
+  resume.watch((_, callback) => { tick = callback; return () => {}; },
+    async () => ({ ...check, usage: { fiveHour: 0 } }),
+    async () => ++attempts === 1 ? "defer" : "sent", () => {});
+  await tick!();
+  assert.equal(resume.admissionKey, key);
+  assert.ok(resume.pause);
+  await tick!();
+  assert.equal(attempts, 2);
+  assert.equal(resume.pause, undefined);
+  assert.equal(resume.phase, "running");
 });
 
 const previousCache = process.env.XDG_CACHE_HOME;

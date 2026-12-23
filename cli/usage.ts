@@ -3,9 +3,12 @@ import type { Policy } from "./policy.ts";
 export interface Usage {
   fiveHour?: number;
   week?: number;
-  models?: { name?: string; percent: number }[];
+  resetsAt?: { fiveHour?: number; week?: number };
+  models?: { name?: string; percent: number; resetsAt?: number }[];
   credits?: boolean;
   accountTag?: string;
+  workspaceTag?: string;
+  readAt?: number;
   staleSeconds?: number;
 }
 
@@ -19,6 +22,7 @@ export interface Verdict {
   isMissing?: boolean;
   warning?: string;
   notice?: string;
+  blockers?: Reading[];
 }
 
 export const claudeUsageArgs = [
@@ -33,7 +37,12 @@ export const signOff = "Arrête le travail maintenant. N'utilise plus d'outil et
 interface ClaudeLimit {
   kind: string;
   percent: number;
+  resets_at?: string;
   scope?: { model?: { display_name?: string } | null } | null;
+}
+
+export function resetTime(value: number): number | undefined {
+  return Number.isFinite(value) && value > 0 && value <= 8.64e15 ? value : undefined;
 }
 
 export function parseClaudeUsage(stdout: string): Usage {
@@ -45,12 +54,18 @@ export function parseClaudeUsage(stdout: string): Usage {
     throw new Error("Claude n'a pas renvoyé un relevé de quota exploitable.");
   }
   const rows: ClaudeLimit[] = report.limits;
-  const meter = (kind: string) => rows.find(row => row.kind === kind)?.percent;
+  const fiveHour = rows.find(row => row.kind === "session");
+  const week = rows.find(row => row.kind === "weekly_all");
+  const resetsAt = { fiveHour: resetTime(Date.parse(fiveHour?.resets_at ?? "")), week: resetTime(Date.parse(week?.resets_at ?? "")) };
   return {
-    fiveHour: meter("session"),
-    week: meter("weekly_all"),
+    fiveHour: fiveHour?.percent,
+    week: week?.percent,
+    ...(resetsAt.fiveHour || resetsAt.week ? { resetsAt } : {}),
     models: rows.filter(row => row.kind === "weekly_scoped")
-      .map(row => ({ name: row.scope?.model?.display_name, percent: row.percent })),
+      .map(row => {
+        const resetsAt = resetTime(Date.parse(row.resets_at ?? ""));
+        return { name: row.scope?.model?.display_name, percent: row.percent, ...(resetsAt ? { resetsAt } : {}) };
+      }),
     credits: report.extra_usage?.is_enabled,
   };
 }
@@ -61,10 +76,11 @@ function appliesTo(name: string | undefined, model: string | undefined): boolean
   return model !== undefined && model.toLowerCase().includes(family);
 }
 
-interface Reading {
+export interface Reading {
   label: string;
   used?: number;
   limit: number;
+  resetsAt?: number;
 }
 
 export function readingsOf(usage: Usage, policy: Policy, isWatched: (name?: string) => boolean = () => true): Reading[] {
@@ -72,11 +88,11 @@ export function readingsOf(usage: Usage, policy: Policy, isWatched: (name?: stri
   for (const [key, label] of [["fiveHour", "5 h"], ["week", "semaine"]] as const) {
     const used = usage[key];
     if (policy[key] === undefined && used === undefined) continue;
-    readings.push({ label, used, limit: policy[key] ?? 95 });
+    readings.push({ label, used, limit: policy[key] ?? 95, resetsAt: usage.resetsAt?.[key] });
   }
-  for (const { name, percent } of usage.models ?? []) {
+  for (const { name, percent, resetsAt } of usage.models ?? []) {
     if (!isWatched(name)) continue;
-    readings.push({ label: `semaine (${name ?? "quota spécifique"})`, used: percent, limit: policy.week ?? 95 });
+    readings.push({ label: `semaine (${name ?? "quota spécifique"})`, used: percent, limit: policy.week ?? 95, resetsAt });
   }
   return readings;
 }
@@ -85,8 +101,13 @@ export function isKnown(used: number | undefined): used is number {
   return used !== undefined && Number.isFinite(used) && used >= 0;
 }
 
+export function warningBoundary(limit: number, margin: number): number {
+  return Math.max(1, limit - margin);
+}
+
 export function assess(usage: Usage, policy: Policy, model?: string): Verdict {
-  const readings = readingsOf(usage, policy, name => appliesTo(name, model));
+  const readings = modelReadings(usage, policy, model);
+  const blockers = readings.filter(({ used, limit }) => isKnown(used) && used >= warningBoundary(limit, policy.margin));
   for (const { label, used, limit } of readings) {
     if (!isKnown(used)) {
       return {
@@ -95,11 +116,15 @@ export function assess(usage: Usage, policy: Policy, model?: string): Verdict {
       };
     }
     if (used >= limit) {
-      return { stop: `Jauge : ${label} à ${used} % (seuil ${limit} %), travail en pause.` };
+      return { stop: `Jauge : ${label} à ${used} % (seuil ${limit} %), travail en pause.`, blockers };
     }
   }
-  const near = readings.find(({ used, limit }) => used! >= limit - policy.margin);
-  if (near) return { warning: `Jauge : ${near.label} à ${near.used} %, arrêt à ${near.limit} %.` };
+  const near = blockers[0];
+  if (near) return { warning: `Jauge : ${near.label} à ${near.used} %, arrêt à ${near.limit} %.`, blockers };
   return usage.staleSeconds === undefined ? {}
     : { notice: `Jauge : quotas illisibles pour l'instant, dernière lecture il y a ${usage.staleSeconds} s utilisée.` };
+}
+
+export function modelReadings(usage: Usage, policy: Policy, model?: string): Reading[] {
+  return readingsOf(usage, policy, name => appliesTo(name, model));
 }

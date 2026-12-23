@@ -3,13 +3,14 @@ export interface Thresholds {
   week?: number;
 }
 
-type Command = { action: "status" | "on" | "off" } | { action: "set"; thresholds: Thresholds };
+type Command = { action: "status" | "on" | "off" | "resumeOn" | "resumeOff" } | { action: "set"; thresholds: Thresholds };
 type Token = keyof Thresholds | number;
 
-const actions: Record<string, "status" | "on" | "off"> = {
+const actions: Record<string, Exclude<Command["action"], "set">> = {
   "": "status", status: "status", statut: "status", etat: "status",
   on: "on", activer: "on", reactive: "on", reactiver: "on",
   off: "off", desactive: "off", desactiver: "off",
+  "reprise on": "resumeOn", "reprise off": "resumeOff",
 };
 const fillers = new Set(["a", "la", "le", "les", "de", "des", "du", "sur", "par", "pour", "et", "limite", "limites", "seuil", "seuils"]);
 const units = ["", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix",

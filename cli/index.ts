@@ -1,15 +1,55 @@
 import { Plugin } from "@opencode/plugin";
 import { homedir } from "node:os";
+import { setTimeout, clearTimeout } from "node:timers";
+import { parseCommand } from "./command.ts";
 import { withDots } from "./display.ts";
-import { claudeUsage, codexUsage, GuardError, readCodex, unavailable, usageStatus } from "./limits.ts";
+import { claudeAccountAt, claudeUsage, codexUsage, GuardError, readCodex, unavailable, usageStatus } from "./limits.ts";
 import { agentPolicy, agentTool, commandPolicy } from "./policy.ts";
 import type { Policy, Saved, Update } from "./policy.ts";
+import { hasWorkLeft, Resume, resumeSignOff, resumeText, unconfirmed } from "./resume.ts";
+import type { QuotaCheck } from "./resume.ts";
 import { assess, signOff } from "./usage.ts";
 import type { Usage, Verdict } from "./usage.ts";
+
+interface ResumeSession {
+  resume: Resume;
+  warning?: { check: QuotaCheck; verdict: Verdict };
+  automaticMessage?: string;
+}
 
 export default Plugin.define({
   id: "sygix.jauge",
   async setup(ctx) {
+    const resumes = new Map<string, ResumeSession>();
+    const resumeMetadata = "sygix.jauge.resume";
+    const admissionMetadata = "sygix.jauge.admission";
+    const controller = new AbortController();
+    const schedule = (delay: number, callback: () => Promise<void>) => {
+      const timer = setTimeout(() => { void callback(); }, delay);
+      timer.unref();
+      return () => clearTimeout(timer);
+    };
+
+    function clearResume(sessionID: string) {
+      resumes.get(sessionID)?.resume.clear();
+      resumes.delete(sessionID);
+    }
+
+    function acceptPrompt(sessionID: string, metadata?: Record<string, unknown>) {
+      const marker = metadata?.[resumeMetadata];
+      const key = metadata?.[admissionMetadata];
+      const state = resumes.get(sessionID);
+      if (!state) return;
+      if (typeof marker === "string") {
+        if (key !== marker || !state.resume.admit(key)) return;
+        state.automaticMessage = marker;
+      } else {
+        if (typeof key === "string" && !state.resume.admit(key) && state.automaticMessage !== key) return;
+        state.automaticMessage = undefined;
+      }
+      state.warning = undefined;
+    }
+
     async function openAiSetupKey() {
       const connection = await ctx.integration.connection.active("openai");
       if (!connection || !("method" in connection) || connection.method !== "oauth" || !connection.id) {
@@ -36,11 +76,17 @@ export default Plugin.define({
       const { policy, last, text, isStatus } = update;
       if (policy !== current) {
         await ctx.storage.set(`session:${await ownerOf(sessionID)}`, { policy: policy && { ...policy }, ...(last ? { last: { ...last } } : {}) });
+        if (!policy) clearResume(sessionID);
       }
       if (!policy) return text;
       const { model } = await ctx.session.get({ sessionID });
-      if (isStatus && model && providerIds.some(id => id === model.providerID)) {
-        return withDots(await usageStatus(() => readUsage(model.providerID, model.id), policy));
+      if (isStatus) {
+        const resume = resumes.get(sessionID)?.resume;
+        const provider = model?.providerID ?? resume?.pause?.provider;
+        const modelID = model?.id ?? resume?.pause?.model;
+        const status = provider && modelID && providerIds.some(id => id === provider)
+          ? await usageStatus(() => readUsage(provider, modelID), policy) : text;
+        return withDots(`${status}\n${resume?.status() ?? "Reprise automatique désactivée."}`);
       }
       if (model?.providerID !== "openai") return text;
       const key = await openAiSetupKey().catch(() => undefined);
@@ -50,7 +96,7 @@ export default Plugin.define({
 
     await ctx.command.transform(editor => editor.add({
       name: "jauge",
-      description: "Utilisation et seuils d'arrêt : 5h 90 semaine 80, status, on, off ou setup",
+      description: "Utilisation, seuils et reprise : 5h 90 semaine 80, status, on, off, setup ou reprise on/off",
       execute: async ({ sessionID, prompt }) => {
         const args = prompt.text.trim();
         let text;
@@ -71,7 +117,20 @@ export default Plugin.define({
           }
         } else {
           const saved = await savedFor(sessionID);
-          text = await apply(sessionID, saved.policy, commandPolicy(args, saved));
+          const action = parseCommand(args)?.action;
+          if (action === "resumeOn" || action === "resumeOff") {
+            const session = await ctx.session.get({ sessionID });
+            if (action === "resumeOff") {
+              clearResume(sessionID);
+              text = "Jauge : reprise automatique désactivée.";
+            } else if (session.parentID || session.model && !providerIds.some(id => id === session.model!.providerID)) {
+              text = "Jauge : reprise indisponible pour cette session ou ce modèle.";
+            } else {
+              const state = resumes.get(sessionID) ?? { resume: new Resume() };
+              text = state.resume.command(action, saved.policy);
+              if (state.resume.phase !== "off") resumes.set(sessionID, state);
+            }
+          } else text = await apply(sessionID, saved.policy, commandPolicy(args, saved));
         }
         await ctx.session.synthetic({ sessionID, text, description: text, resume: false });
       },
@@ -87,7 +146,7 @@ export default Plugin.define({
     }));
     const providerIds = ["claude-agent", "openai"] as const;
     const meteredTools = new Set(["generate_image", "generate_video", "classify", "websearch"]);
-    const readUsage = async (providerId: string, modelId: string): Promise<Usage> => {
+    const readUsage = async (providerId: string, modelId: string, identify = false): Promise<Usage> => {
       if (providerId === "openai") {
         const key = await openAiSetupKey();
         const accountTag = await ctx.storage.get(key);
@@ -98,7 +157,9 @@ export default Plugin.define({
         if (usage.accountTag !== accountTag) {
           throw new GuardError("Le compte Codex a changé. Relance /jauge setup.");
         }
-        return usage;
+        if (!identify) return usage;
+        const account = usage.workspaceTag && `${key}:${usage.accountTag}:${usage.workspaceTag}`;
+        return { ...usage, accountTag: account };
       }
 
       const { data: provider } = await ctx.provider.get({ providerID: providerId });
@@ -109,23 +170,126 @@ export default Plugin.define({
         throw new GuardError("Utilise un seul abonnement Claude, sans rotation ni passerelle.");
       }
       const configDir = typeof settings.configDir === "string" ? settings.configDir.replace(/^~(?=\/|$)/, homedir()) : undefined;
-      return claudeUsage(configDir);
+      if (!identify) return claudeUsage(configDir);
+      const before = await claudeAccountAt(configDir).catch(() => undefined);
+      const usage = await claudeUsage(configDir);
+      const after = await claudeAccountAt(configDir).catch(() => undefined);
+      return { ...usage, accountTag: before === after ? after : undefined };
     };
 
     const inFlight = new Map<string, Promise<Usage>>();
-    async function check({ providerID, id }: { providerID: string; id: string }, policy: Policy): Promise<Verdict> {
-      const key = `${providerID}/${id}`;
+    async function check({ providerID, id }: { providerID: string; id: string }, policy: Policy, sessionID?: string): Promise<Verdict> {
+      const state = sessionID ? resumes.get(sessionID) : undefined;
+      const resume = state?.resume;
+      const identify = resume?.phase === "running" && !resume.pause;
+      const key = `${providerID}/${id}/${identify}`;
       let reading = inFlight.get(key);
       if (!reading) {
-        reading = readUsage(providerID, id).finally(() => inFlight.delete(key));
+        reading = readUsage(providerID, id, identify).finally(() => inFlight.delete(key));
         inFlight.set(key, reading);
       }
       try {
-        return assess(await reading, policy, id);
+        const usage = await reading;
+        const verdict = assess(usage, policy, id);
+        if (identify && sessionID && state && resume?.phase === "running" && !resume.pause && usage.accountTag &&
+            usage.staleSeconds === undefined && verdict.blockers && !verdict.isMissing) {
+          const snapshot = { usage, policy, model: id, provider: providerID, account: usage.accountTag };
+          if (verdict.stop && resume.hold(snapshot, verdict)) watch(sessionID, resume);
+          else if (verdict.warning) state.warning = { check: snapshot, verdict };
+        }
+        return verdict;
       } catch (error) {
         return { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error, policy) };
       }
     }
+
+    async function readForResume(sessionID: string, resume: Resume, requireIdle = false): Promise<QuotaCheck | undefined> {
+      const session = await ctx.session.get({ sessionID });
+      if (session.time.archived || requireIdle && (session.time.busy ?? 0) > (session.time.idle ?? 0)) return;
+      const policy = await policyFor(sessionID);
+      const provider = session.model?.providerID ?? resume.pause?.provider;
+      const model = session.model?.id ?? resume.pause?.model;
+      if (!policy || !provider || !model || !providerIds.some(id => id === provider)) return;
+      const usage = await readUsage(provider, model, true);
+      return { usage, policy, model, provider, account: usage.accountTag };
+    }
+
+    function watch(sessionID: string, resume: Resume) {
+      const notify = (text: string) => {
+        void ctx.session.synthetic({ sessionID, text, description: text, resume: false }).catch(() => {});
+      };
+      notify(resume.status());
+      resume.watch(schedule, () => readForResume(sessionID, resume, true), async () => {
+        const marker = resume.admissionKey;
+        try {
+          const input = await ctx.session.prompt({ sessionID, text: resumeText, metadata: { [resumeMetadata]: marker }, delivery: "queue" });
+          acceptPrompt(sessionID, input.payload.metadata);
+          return "sent";
+        } catch {
+          return "defer";
+        }
+      }, notify);
+    }
+
+    await ctx.session.hook("prompt", async event => {
+      const { sessionID } = event;
+      const marker = event.metadata?.[resumeMetadata];
+      const isAutomatic = typeof marker === "string";
+      const resume = resumes.get(sessionID)?.resume;
+      if (isAutomatic && (!resume?.sending || !resume.pause || resume.manualChecks || marker !== resume.admissionKey)) {
+        throw new Error(unconfirmed);
+      }
+      if (!resume) return;
+      const key = resume.admissionKey;
+      if (resume.pause) {
+        const pause = resume.pause;
+        resume.manualChecks++;
+        try {
+          const check = await readForResume(sessionID, resume);
+          const verdict = check ? resume.manualVerdict(check) : { stop: unconfirmed };
+          if (isAutomatic && (verdict.stop || verdict.warning || !resume.sending || resume.pause !== pause || resume.manualChecks > 1 ||
+              check?.account !== pause.account || check?.model !== pause.model || check?.provider !== pause.provider)) {
+            throw new Error(unconfirmed);
+          }
+          if (verdict.stop) throw new Error(verdict.stop);
+        } finally {
+          resume.manualChecks--;
+        }
+      }
+      event.metadata = { ...event.metadata, [admissionMetadata]: key };
+    });
+
+    await ctx.session.hook("experimental.idle", async ({ sessionID }) => {
+      const state = resumes.get(sessionID);
+      if (!state || state.resume.phase !== "running" || state.resume.pause) return;
+      const { resume, warning: candidate } = state;
+      state.warning = undefined;
+      if (candidate) {
+        const last = (await ctx.session.context({ sessionID })).findLast(message => message.type === "assistant");
+        const text = last?.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
+        if (text && hasWorkLeft(text) && resume.hold(candidate.check, candidate.verdict)) {
+          watch(sessionID, resume);
+          return;
+        }
+      }
+      clearResume(sessionID);
+    });
+
+    void (async () => {
+      for await (const event of ctx.event.subscribe({ signal: controller.signal, types: [
+        "session.execution.interrupted", "session.execution.failed", "session.archived", "session.deleted",
+        "session.model.selected", "session.agent.selected", "session.moved", "session.inbox.enqueued",
+      ] })) {
+        const { sessionID } = event.data;
+        if (event.type === "session.inbox.enqueued") {
+          if (event.data.item.type === "user") acceptPrompt(sessionID, event.data.item.payload.metadata);
+          continue;
+        }
+        if (event.type !== "session.execution.failed" || !resumes.get(sessionID)?.resume.pause) clearResume(sessionID);
+      }
+    })().catch(() => {
+      for (const sessionID of resumes.keys()) clearResume(sessionID);
+    });
 
     for (const providerID of providerIds) {
       const scope = { providerID };
@@ -133,12 +297,21 @@ export default Plugin.define({
         if (await policyFor(event.sessionID)) event.result = "Session protégée";
       }, scope);
       await ctx.session.hook("context", async event => {
+        const metadata = event.messages.findLast(message => message.role === "user")?.metadata;
+        const state = resumes.get(event.sessionID);
+        if (state && metadata?.[admissionMetadata] === state.resume.admissionKey) {
+          acceptPrompt(event.sessionID, metadata);
+        }
+        const marker = metadata?.[resumeMetadata];
+        if (typeof marker === "string" && state?.automaticMessage !== marker) {
+          throw new Error("Jauge : cette relance a été remplacée ou annulée.");
+        }
         const policy = await policyFor(event.sessionID);
         if (!policy) return;
-        const { stop, warning } = await check(event.model, policy);
+        const { stop, warning } = await check(event.model, policy, event.sessionID);
         if (stop) throw new Error(stop);
         if (warning) {
-          const text = `${warning} ${signOff}`;
+          const text = `${warning} ${signOff}${state?.warning ? ` ${resumeSignOff}` : ""}`;
           event.system.push({ type: "text", text });
           for (const tool of Object.keys(event.tools)) delete event.tools[tool];
           if (providerID === "claude-agent") {
@@ -171,5 +344,9 @@ export default Plugin.define({
       const policy = await policyFor(event.sessionID);
       if (sessionID && policy) await ctx.storage.set(`session:${sessionID}`, { policy: { ...policy } });
     });
+    return () => {
+      controller.abort();
+      for (const sessionID of resumes.keys()) clearResume(sessionID);
+    };
   },
 });
