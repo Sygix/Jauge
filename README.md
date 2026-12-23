@@ -21,8 +21,8 @@ Then set your thresholds in a session:
 
 | Client | Type |
 | --- | --- |
-| Claude Code, OpenCode | `/jauge 80 40` |
-| Codex CLI | `jauge 80 40` |
+| Claude Code, OpenCode | `/jauge 5h 80 semaine 40` |
+| Codex CLI | `jauge 5h 80 semaine 40` |
 
 Work stops at 80 % of the 5-hour limit or 40 % of the weekly limit, whichever comes first.
 

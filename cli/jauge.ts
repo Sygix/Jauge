@@ -4,8 +4,8 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { withAnsi } from "./display.ts";
 import { causeOf, claudeUsage, codexCommand, codexUsage, GuardError, unavailable, usageStatus } from "./limits.ts";
-import { commandPolicy, isStatus, promptCommand } from "./policy.ts";
-import type { Policy } from "./policy.ts";
+import { commandPolicy, promptCommand } from "./policy.ts";
+import type { Policy, Saved } from "./policy.ts";
 import { assess, signOff } from "./usage.ts";
 import type { Verdict } from "./usage.ts";
 
@@ -17,16 +17,18 @@ async function codexHook() {
   const folder = process.env.PLUGIN_DATA;
   if (!folder) throw new Error("ce hook doit être lancé par le plugin Codex.");
   const file = Bun.file(join(folder, `${sessionID}.json`));
-  const policy: Policy | null = await file.exists() ? await file.json() : null;
+  const stored: Saved | Policy | null = await file.exists() ? await file.json() : null;
+  const saved: Saved = stored && "policy" in stored ? stored : { policy: stored };
+  const { policy } = saved;
   const print = (output: object) => console.log(JSON.stringify(output));
   const command = event === "UserPromptSubmit" ? promptCommand(prompt) : undefined;
   if (command !== undefined) {
-    const update = commandPolicy(command, policy);
+    const update = commandPolicy(command, saved);
     if (update.policy !== policy) {
       await mkdir(folder, { recursive: true });
-      await Bun.write(file, JSON.stringify(update.policy));
+      await Bun.write(file, JSON.stringify({ policy: update.policy, last: update.last }));
     }
-    const text = policy && isStatus(command) ? await usageStatus(() => codexUsage(hookFreshMs), policy) : update.text;
+    const text = policy && update.isStatus ? await usageStatus(() => codexUsage(hookFreshMs), policy) : update.text;
     return print({ continue: false, systemMessage: withAnsi(text) });
   }
   if (!policy) return;

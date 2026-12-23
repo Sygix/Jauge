@@ -2,8 +2,8 @@ import { Plugin } from "@opencode/plugin";
 import { homedir } from "node:os";
 import { withDots } from "./display.ts";
 import { claudeUsage, codexUsage, GuardError, readCodex, unavailable, usageStatus } from "./limits.ts";
-import { commandPolicy, isStatus } from "./policy.ts";
-import type { Policy } from "./policy.ts";
+import { agentPolicy, agentTool, commandPolicy } from "./policy.ts";
+import type { Policy, Saved, Update } from "./policy.ts";
 import { assess, signOff } from "./usage.ts";
 import type { Usage, Verdict } from "./usage.ts";
 
@@ -17,17 +17,35 @@ export default Plugin.define({
       }
       return `quota-login:${connection.id}`;
     }
-    async function policyFor(sessionID: string): Promise<Policy | null> {
-      const saved = await ctx.storage.get(`session:${sessionID}`) as { policy: Policy | null } | undefined;
-      if (saved) return saved.policy;
+    async function savedFor(sessionID: string): Promise<Saved> {
+      const saved = await ctx.storage.get(`session:${sessionID}`) as Saved | undefined;
+      if (saved) return saved;
       const session = await ctx.session.get({ sessionID });
       const origin = session.parentID ?? session.fork?.sessionID;
-      return origin ? policyFor(origin) : null;
+      return origin ? savedFor(origin) : { policy: null };
+    }
+    async function policyFor(sessionID: string): Promise<Policy | null> {
+      return (await savedFor(sessionID)).policy;
+    }
+    async function apply(sessionID: string, current: Policy | null, update: Update): Promise<string> {
+      const { policy, last, text, isStatus } = update;
+      if (policy !== current) {
+        await ctx.storage.set(`session:${sessionID}`, { policy: policy && { ...policy }, ...(last ? { last: { ...last } } : {}) });
+      }
+      if (!policy) return text;
+      const { model } = await ctx.session.get({ sessionID });
+      if (isStatus && model && providerIds.some(id => id === model.providerID)) {
+        return withDots(await usageStatus(() => readUsage(model.providerID, model.id), policy));
+      }
+      if (model?.providerID !== "openai") return text;
+      const key = await openAiSetupKey().catch(() => undefined);
+      return key && await ctx.storage.get(key) ? text
+        : `${text}\nLes appels OpenAI sont bloqués en attendant \`/jauge setup\`.`;
     }
 
     await ctx.command.transform(editor => editor.add({
       name: "jauge",
-      description: "Seuils d'usage locaux : 80 [40], status, off ou setup",
+      description: "Utilisation et seuils d'arrêt : 5h 90 semaine 80, status, on, off ou setup",
       execute: async ({ sessionID, prompt }) => {
         const args = prompt.text.trim();
         let text;
@@ -41,29 +59,25 @@ export default Plugin.define({
               throw new Error("Aucun compteur.");
             }
             await ctx.storage.set(key, usage.accountTag!);
-            text = `Lecture OpenAI associée : 5 h ${usage.fiveHour ?? "—"} %, semaine ${usage.week ?? "—"} %. Active les seuils avec /jauge 80 40.`;
+            text = `Lecture OpenAI associée : 5 h ${usage.fiveHour ?? "—"} %, semaine ${usage.week ?? "—"} %. Active les seuils avec /jauge 5h 90 semaine 80.`;
           } catch (error) {
             text = error instanceof GuardError ? error.message
               : "Connexion de lecture OpenAI indisponible. Relance `jauge codex-login`, puis réessaie.";
           }
         } else {
-          const current = await policyFor(sessionID);
-          const update = commandPolicy(args, current);
-          if (update.policy !== current) await ctx.storage.set(`session:${sessionID}`, { policy: update.policy && { ...update.policy } });
-          text = update.text;
-          if (update.policy) {
-            const { model } = await ctx.session.get({ sessionID });
-            if (isStatus(args) && model && providerIds.some(id => id === model.providerID)) {
-              text = withDots(await usageStatus(() => readUsage(model.providerID, model.id), update.policy));
-            } else if (model?.providerID === "openai") {
-              const key = await openAiSetupKey().catch(() => undefined);
-              if (!key || !(await ctx.storage.get(key))) {
-                text += "\nLes appels OpenAI sont bloqués en attendant `/jauge setup`.";
-              }
-            }
-          }
+          const saved = await savedFor(sessionID);
+          text = await apply(sessionID, saved.policy, commandPolicy(args, saved));
         }
         await ctx.session.synthetic({ sessionID, text, description: text, resume: false });
+      },
+    }));
+    await ctx.tool.transform(editor => editor.add({
+      name: `jauge_${agentTool.name}`,
+      description: agentTool.description,
+      input: agentTool.inputSchema,
+      execute: async (input, { sessionID }) => {
+        const saved = await savedFor(sessionID);
+        return { content: await apply(sessionID, saved.policy, agentPolicy(input, saved)) };
       },
     }));
     const providerIds = ["claude-agent", "openai"] as const;

@@ -1,7 +1,7 @@
 import type { EngineInterface, Register, RenderElement } from "claude-code";
 import { activeStatus, splitRow, unreadableStatus, unreadableStop } from "../display.ts";
-import { commandPolicy, isStatus } from "../policy.ts";
-import type { Policy } from "../policy.ts";
+import { agentPolicy, agentTool, commandPolicy } from "../policy.ts";
+import type { Policy, Saved, Update } from "../policy.ts";
 import { assess, claudeUsageArgs, parseClaudeUsage, signOff } from "../usage.ts";
 import type { Report, Usage, Verdict } from "../usage.ts";
 
@@ -15,10 +15,20 @@ let attemptedAt = -Infinity;
 let pending: Promise<void> | undefined;
 const warnedTurns = new Set<string>();
 
+async function savedFor($: EngineInterface): Promise<Saved> {
+  const saved = await $.store.get(`session:${await $.session.id()}`) as Saved | undefined;
+  return saved ?? { policy: JSON.parse((await $.env.get("JAUGE_POLICY")) ?? "null") };
+}
+
 async function policyFor($: EngineInterface): Promise<Policy | null> {
-  const saved = await $.store.get(`session:${await $.session.id()}`) as { policy: Policy | null } | undefined;
-  if (saved) return saved.policy;
-  return JSON.parse((await $.env.get("JAUGE_POLICY")) ?? "null");
+  return (await savedFor($)).policy;
+}
+
+async function apply($: EngineInterface, { policy, last, text: summary, isStatus }: Update): Promise<string> {
+  await $.store.set(`session:${await $.session.id()}`, { policy, ...(last ? { last } : {}) });
+  const { deny } = await $.env.set("JAUGE_POLICY", JSON.stringify(policy));
+  const text = policy && isStatus ? await status($, policy) : summary;
+  return deny ? `${text}\nLes processus claude lancés par cette session ne sont pas couverts : ${deny}` : text;
 }
 
 async function refresh($: EngineInterface): Promise<void> {
@@ -92,20 +102,19 @@ export const register: Register = on => {
   on("session.start", async ($, e, next) => {
     await $.command.register({
       name: "jauge",
-      description: "Régler ou désactiver les seuils de la session",
-      argumentHint: "80 [40] | status | off",
+      description: "Voir l'utilisation et régler les seuils d'arrêt de la session",
+      argumentHint: "5h 90 semaine 80 | status | on | off",
       immediate: true,
     });
+    await $.tool.register({ ...agentTool, title: "Jauge" });
     return next(e);
   });
 
-  on("command.run", { command: "jauge" }, async ($, e) => {
-    const { policy, text: summary } = commandPolicy(e.args, await policyFor($));
-    await $.store.set(`session:${await $.session.id()}`, { policy });
-    const { deny } = await $.env.set("JAUGE_POLICY", JSON.stringify(policy));
-    const text = policy && isStatus(e.args) ? await status($, policy) : summary;
-    return { text: deny ? `${text}\nLes processus claude lancés par cette session ne sont pas couverts : ${deny}` : text };
-  });
+  on("command.run", { command: "jauge" }, async ($, e) =>
+    ({ text: await apply($, commandPolicy(e.args, await savedFor($))) }));
+
+  on("tool.call", { tool: "mcp__jauge__thresholds" }, async ($, e) =>
+    ({ result: await apply($, agentPolicy(e, await savedFor($))) }));
 
   on("ui.render", { component: "CommandOutput", props: { command: "jauge" } }, ($, e, next) => {
     const { Box, Text } = $.ui.resolve(e);

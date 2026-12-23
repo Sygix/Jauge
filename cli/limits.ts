@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { activeStatus, unreadableStatus, unreadableStop } from "./display.ts";
-import { commandPolicy } from "./policy.ts";
+import { describe } from "./policy.ts";
 import type { Policy } from "./policy.ts";
 import { claudeUsageArgs, parseClaudeUsage } from "./usage.ts";
 import type { Report, Usage } from "./usage.ts";
@@ -148,7 +148,7 @@ export async function usageStatus(read: () => Promise<Usage>, policy: Policy): P
   try {
     return activeStatus(await read(), policy);
   } catch (error) {
-    if (error instanceof GuardError) return `${commandPolicy("status", policy).text}\nTravail bloqué : ${error.message}`;
+    if (error instanceof GuardError) return `${describe(policy)}\nTravail bloqué : ${error.message}`;
     return unreadableStatus(causeOf(error), lastReport(error), policy, Date.now());
   }
 }

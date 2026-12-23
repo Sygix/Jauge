@@ -3,7 +3,7 @@
 Stop a coding session before it uses up your subscription. Jauge adds usage thresholds to Claude Code, Codex CLI and OpenCode V2.
 
 ```text
-/jauge 80 40
+/jauge 5h 80 semaine 40
 ```
 
 This stops the work at **80 % used** of the 5-hour limit or **40 % used** of the weekly limit, whichever comes first. In Codex CLI, type it without the slash.
@@ -81,11 +81,14 @@ Start your client as usual, then type in the session:
 
 | | Claude Code, OpenCode | Codex CLI |
 | --- | --- | --- |
-| Set both thresholds | `/jauge 80 40` | `jauge 80 40` |
-| Set the 5-hour threshold only | `/jauge 80` | `jauge 80` |
-| Show usage and thresholds | `/jauge status` | `jauge status` |
+| Set both thresholds | `/jauge 5h 90 semaine 80` | `jauge 5h 90 semaine 80` |
+| Change one, keep the other | `/jauge 5h 90` or `/jauge semaine 80` | `jauge 5h 90` or `jauge semaine 80` |
+| Show usage and thresholds | `/jauge` or `/jauge status` | `jauge` or `jauge status` |
 | Turn them off | `/jauge off` | `jauge off` |
+| Turn them on again, with the same values | `/jauge on` | `jauge on` |
 
+- **Write it as you say it:** `/jauge 5 heures 90 %`, `/jauge 90 % sur 5 heures et 80 % sur la semaine` and `/jauge cinq heures quatre-vingt-dix pour cent` also work, and so does `week`. The short form `/jauge 90 80` means 5-hour, then weekly. The reply always spells out both thresholds; anything Jauge does not understand changes nothing.
+- **Ask your agent** (Claude Code and OpenCode): "stop at 80 % of the 5-hour limit" or "how much have I used?". The agent can set or lower a threshold and, once one is set, read usage. It cannot raise one or turn Jauge off: only you can, with the command.
 - **Status:** one line per limit, with a green, orange or red mark for usage below, near or at the threshold. In OpenCode, only the mark is colored.
 
   ```text
@@ -94,13 +97,13 @@ Start your client as usual, then type in the session:
   ▲ semaine  █████████░   86 % · seuil 90 %
   ```
 
-- **Warning margin:** `80` warns from 75 %. A threshold of 5 or less therefore stops the work almost at once.
-- **Weekly limit:** with `/jauge 80`, it is still watched, at 95 %, when your subscription reports one.
+- **Warning margin:** a threshold of 80 warns from 75 %. A threshold of 5 or less therefore stops the work almost at once.
+- **Weekly limit:** if you only set the 5-hour threshold, it is still watched, at 95 %, when your subscription reports one.
 - **Scope:** thresholds belong to one session. A resumed session keeps them, and subagents share them. An OpenCode fork inherits them; a Codex fork starts without any.
 
 ### Codex CLI: no leading slash
 
-Codex rejects slash commands it does not know before plugins see them, so type `jauge 80 40` as a plain message. A space followed by `/jauge 80 40` also works. Jauge catches the message, and no model call is made.
+Codex rejects slash commands it does not know before plugins see them, so type `jauge 5h 90 semaine 80` as a plain message. A space followed by `/jauge 5h 90 semaine 80` also works. Jauge catches the message, and no model call is made.
 
 You should see "Jauge active". If the model answers instead, the hooks are not approved: open `/hooks`.
 
@@ -135,7 +138,7 @@ Read this whole section before running anything.
 
 ### Safety limits
 
-- Never sign in, read credential files, handle tokens, change billing settings, approve hooks or choose thresholds on the user's behalf.
+- Never sign in, read credential files, handle tokens, change billing settings, approve hooks or choose thresholds on the user's behalf. Setting the exact values the user gives you is fine.
 - Do not use `sudo`. If a command needs it, stop and explain.
 - Ask before installing or upgrading Bun or Codex CLI.
 - Never overwrite, reset, stash or delete something you did not create. If a path listed below exists but is not Jauge, stop and ask.
@@ -177,11 +180,11 @@ Then follow **Install** or **Update** for that client. In a partial state, do on
 
 | Client | Steps for the user |
 | --- | --- |
-| Claude Code | `/reload-plugins`, then `/jauge 80 40` |
-| Codex CLI | `codex login` if not signed in with ChatGPT. Restart `codex`, approve "Jauge : contrôle des quotas" in `/hooks`, then type `jauge 80 40` without a slash |
-| OpenCode | `/reload`. With a ChatGPT sign-in, `jauge codex-login` in another terminal, then `/jauge setup confirm`. Then `/jauge 80 40` |
+| Claude Code | `/reload-plugins`, then `/jauge 5h 80 semaine 40` |
+| Codex CLI | `codex login` if not signed in with ChatGPT. Restart `codex`, approve "Jauge : contrôle des quotas" in `/hooks`, then type `jauge 5h 80 semaine 40` without a slash |
+| OpenCode | `/reload`. With a ChatGPT sign-in, `jauge codex-login` in another terminal, then `/jauge setup confirm`. Then `/jauge 5h 80 semaine 40` |
 
-Present `80 40` as an example: the user chooses the values.
+Present the values as an example: the user chooses them. Also say whether the agent can change thresholds in their client: yes in Claude Code and OpenCode, within the limits above; no in Codex CLI.
 
 ### 3. Update
 
@@ -218,12 +221,14 @@ You cannot check that the user approved the Codex hooks.
 
 ### Claude Code limits
 
+- The agent can set or lower a threshold when you ask, but it cannot raise one or turn Jauge off. You do that with `/jauge`.
 - Modes that draw directly on credits, such as `/fast`, can spend past the threshold.
 - Sessions started with `--bare` skip plugins, so no threshold applies.
 - The folder must be trusted, and your organization must allow plugins with hooks modules. Otherwise Jauge does not run.
 
 ### Codex CLI limits
 
+- The agent cannot read usage or change thresholds for you: type `jauge` commands yourself.
 - No threshold applies until you approve the Jauge hooks in `/hooks`, and again after each update.
 - No threshold applies if Bun is not on the `PATH`. Codex shows a message in that case.
 - A turn that is already running cannot be cut: its next supported tools are blocked, but the model may still answer.
@@ -235,6 +240,7 @@ You cannot check that the user approved the Codex hooks.
 
 ### OpenCode limits
 
+- The agent can set or lower a threshold when you ask, but it cannot raise one or turn Jauge off. You do that with `/jauge`.
 - Only "Sign in with ChatGPT" and Claude Agent are watched. Other providers have no threshold.
 - With Claude Agent, gateways, API keys and account rotation are not supported: requests are blocked while a threshold is set.
 - With OpenAI models, requests are blocked while a threshold is set until you link your ChatGPT account with `/jauge setup confirm`. OpenAI API keys are not supported.

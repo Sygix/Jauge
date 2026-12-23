@@ -4,23 +4,55 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { splitRow, usageTable, withAnsi, withDots } from "./display.ts";
+import { parseCommand } from "./command.ts";
 import { GuardError, unavailable, usageStatus, withRecentFallback } from "./limits.ts";
-import { commandPolicy, promptCommand } from "./policy.ts";
+import { agentPolicy, commandPolicy, promptCommand } from "./policy.ts";
 import { assess, parseClaudeUsage } from "./usage.ts";
 
 const policy = { fiveHour: 80, week: 40, margin: 5 };
 
-test("commandPolicy sets, reads and clears thresholds", () => {
-  assert.deepEqual(commandPolicy("80 40", null).policy, policy);
-  assert.deepEqual(commandPolicy("80", null).policy, { fiveHour: 80, week: undefined, margin: 5 });
-  assert.equal(commandPolicy("status", policy).policy, policy);
-  assert.equal(commandPolicy("off", policy).policy, null);
+test("thresholds can be written the way they are spoken", () => {
+  const set = (fiveHour?: number, week?: number) => ({ action: "set",
+    thresholds: { ...(fiveHour ? { fiveHour } : {}), ...(week ? { week } : {}) } });
+  const cases: [string, object | undefined][] = [
+    ["80 40", set(80, 40)], ["80", set(80)],
+    ["5h 90 semaine 80", set(90, 80)], ["semaine 80 5h90", set(90, 80)],
+    ["5 heures 90 %", set(90)], ["5 heures quatre-vingt-dix pour cent.", set(90)],
+    ["Cinq heures : 90, semaine : quatre-vingts", set(90, 80)],
+    ["90 % sur 5 heures et 80 % sur la semaine", set(90, 80)],
+    ["semaine soixante et onze", set(undefined, 71)], ["week 100", set(undefined, 100)],
+    ["", { action: "status" }], ["statut", { action: "status" }],
+    ["on", { action: "on" }], ["Réactive", { action: "on" }], ["OFF", { action: "off" }],
+    ...["0", "101", "abc", "80 40 20", "80.5", "90,5", "5h", "5h 90 80", "5h 90 5h 80", "constructor"]
+      .map((text): [string, undefined] => [text, undefined]),
+  ];
+  for (const [text, expected] of cases) assert.deepEqual(parseCommand(text), expected, text);
 });
 
-test("commandPolicy keeps the current thresholds on invalid input", () => {
-  for (const args of ["0", "101", "abc", "80 40 20"]) {
-    assert.equal(commandPolicy(args, policy).policy, policy);
+test("commands change only the named threshold, and on restores them", () => {
+  const start = commandPolicy("5h 80 semaine 40", { policy: null });
+  assert.deepEqual(start.policy, policy);
+  assert.deepEqual(commandPolicy("5h 90", start).policy, { ...policy, fiveHour: 90 });
+  const off = commandPolicy("off", start);
+  assert.equal(off.policy, null);
+  assert.deepEqual(commandPolicy("on", off).policy, policy);
+  assert.deepEqual(commandPolicy("semaine 50", off).policy, { ...policy, week: 50 });
+  assert.match(commandPolicy("on", { policy: null }).text, /aucun seuil à reprendre/);
+  for (const text of ["status", "101", "on"]) assert.equal(commandPolicy(text, start).policy, start.policy, text);
+});
+
+test("the agent can set or lower thresholds, never loosen them", () => {
+  const saved = { policy };
+  assert.deepEqual(agentPolicy({ fiveHour: 90 }, { policy: null }).policy, { fiveHour: 90, margin: 5 });
+  assert.deepEqual(agentPolicy({ week: 30 }, saved).policy, { ...policy, week: 30 });
+  for (const input of [{ fiveHour: 81 }, { fiveHour: 70, week: 41 }, { fiveHour: 0 }, { week: "30" }, { week: NaN }]) {
+    const update = agentPolicy(input, saved);
+    assert.equal(update.policy, policy);
+    assert.match(update.text, /^Refusé/);
   }
+  const fiveHourOnly = { fiveHour: 80, margin: 5 };
+  assert.equal(agentPolicy({ week: 96 }, { policy: fiveHourOnly }).policy, fiveHourOnly);
+  assert.equal(agentPolicy({}, saved).isStatus, true);
 });
 
 test("assess allows, warns, then stops", () => {
@@ -62,7 +94,9 @@ test("promptCommand only catches Jauge commands", () => {
   assert.equal(promptCommand("jauge status")?.trim(), "status");
   assert.equal(promptCommand("jauge"), "");
   assert.equal(promptCommand("/jauge typo")?.trim(), "typo");
-  for (const prompt of ["jauge les performances", "jauge offre", "/jaugeage", "explique jauge 80"]) {
+  assert.equal(promptCommand("Jauge 5 heures 90 %")?.trim(), "5 heures 90 %");
+  assert.equal(promptCommand("jauge on")?.trim(), "on");
+  for (const prompt of ["jauge semaine de tests", "jauge les performances", "jauge offre", "/jaugeage", "explique jauge 80"]) {
     assert.equal(promptCommand(prompt), undefined, prompt);
   }
 });
@@ -135,5 +169,5 @@ test("colors only touch the mark and the bar", () => {
 
 test("a sign-in problem keeps the thresholds visible", async () => {
   const text = await usageStatus(async () => { throw new GuardError("Connecte Codex."); }, policy);
-  assert.equal(text, "Jauge active · seuils : 5 h 80 %, semaine 40 %\nTravail bloqué : Connecte Codex.");
+  assert.equal(text, "Jauge active · arrêt à 80 % sur 5 h et 40 % sur la semaine\nTravail bloqué : Connecte Codex.");
 });
