@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { setTimeout, clearTimeout } from "node:timers";
 import { parseCommand } from "./command.ts";
 import { withDots } from "./display.ts";
-import { claudeAccountAt, claudeUsage, codexUsage, GuardError, readCodex, unavailable, usageStatus } from "./limits.ts";
+import { claudeAccountAt, claudeUsage, codexUsage, GuardError, localDateLocale, readCodex, unavailable, usageStatus } from "./limits.ts";
 import { agentPolicy, agentTool, commandPolicy } from "./policy.ts";
 import type { Policy, Saved, Update } from "./policy.ts";
 import { hasWorkLeft, Resume, resumeSignOff, resumeText, unconfirmed } from "./resume.ts";
@@ -72,7 +72,7 @@ export default Plugin.define({
       const { parentID } = await ctx.session.get({ sessionID });
       return parentID ? ownerOf(parentID) : sessionID;
     }
-    async function apply(sessionID: string, current: Policy | null, update: Update): Promise<string> {
+    async function apply(sessionID: string, current: Policy | null, update: Update, includeUTC = false): Promise<string> {
       const { policy, last, text, isStatus } = update;
       if (policy !== current) {
         await ctx.storage.set(`session:${await ownerOf(sessionID)}`, { policy: policy && { ...policy }, ...(last ? { last: { ...last } } : {}) });
@@ -85,8 +85,8 @@ export default Plugin.define({
         const provider = model?.providerID ?? resume?.pause?.provider;
         const modelID = model?.id ?? resume?.pause?.model;
         const status = provider && modelID && providerIds.some(id => id === provider)
-          ? await usageStatus(() => readUsage(provider, modelID), policy) : text;
-        return withDots(`${status}\n${resume?.status() ?? "Reprise automatique désactivée."}`);
+          ? await usageStatus(() => readUsage(provider, modelID), policy, includeUTC) : text;
+        return withDots(`${status}\n${resume?.status({ locale: localDateLocale, includeUTC }) ?? "Reprise automatique désactivée."}`);
       }
       if (model?.providerID !== "openai") return text;
       const key = await openAiSetupKey().catch(() => undefined);
@@ -127,7 +127,7 @@ export default Plugin.define({
               text = "Jauge : reprise indisponible pour cette session ou ce modèle.";
             } else {
               const state = resumes.get(sessionID) ?? { resume: new Resume() };
-              text = state.resume.command(action, saved.policy);
+              text = state.resume.command(action, saved.policy, localDateLocale);
               if (state.resume.phase !== "off") resumes.set(sessionID, state);
             }
           } else text = await apply(sessionID, saved.policy, commandPolicy(args, saved));
@@ -141,7 +141,7 @@ export default Plugin.define({
       input: agentTool.inputSchema,
       execute: async (input, { sessionID }) => {
         const saved = await savedFor(sessionID);
-        return { content: await apply(sessionID, saved.policy, agentPolicy(input, saved)) };
+        return { content: await apply(sessionID, saved.policy, agentPolicy(input, saved), true) };
       },
     }));
     const providerIds = ["claude-agent", "openai"] as const;
@@ -218,7 +218,7 @@ export default Plugin.define({
       const notify = (text: string) => {
         void ctx.session.synthetic({ sessionID, text, description: text, resume: false }).catch(() => {});
       };
-      notify(resume.status());
+      notify(resume.status({ locale: localDateLocale }));
       resume.watch(schedule, () => readForResume(sessionID, resume, true), async () => {
         const marker = resume.admissionKey;
         try {

@@ -1,5 +1,6 @@
 import type { EngineInterface, Register, RenderElement } from "claude-code";
-import { activeStatus, splitRow, unreadableStatus, unreadableStop } from "../display.ts";
+import { activeStatus, dateLocale, splitRow, unreadableStatus, unreadableStop } from "../display.ts";
+import type { DateDisplay } from "../display.ts";
 import { parseCommand } from "../command.ts";
 import { agentPolicy, agentTool, commandPolicy } from "../policy.ts";
 import type { Policy, Saved, Update } from "../policy.ts";
@@ -30,8 +31,17 @@ async function policyFor($: EngineInterface): Promise<Policy | null> {
   return (await savedFor($)).policy;
 }
 
-async function apply($: EngineInterface, { policy, last, text: summary, isStatus }: Update): Promise<string> {
-  if (isStatus) return policy ? `${await status($, policy)}\n${resume.status()}` : summary;
+async function localeFor($: EngineInterface): Promise<string | undefined> {
+  const settings = await Promise.all([$.env.get("LC_ALL"), $.env.get("LC_TIME"), $.env.get("LANG")]).catch(() => []);
+  return dateLocale(...settings);
+}
+
+async function apply($: EngineInterface, { policy, last, text: summary, isStatus }: Update, includeUTC = false): Promise<string> {
+  if (isStatus) {
+    if (!policy) return summary;
+    const dates = { locale: await localeFor($), includeUTC };
+    return `${await status($, policy, dates)}\n${resume.status(dates)}`;
+  }
   if (!policy) resume.clear();
   await $.store.set(`session:${await $.session.id()}`, { policy, ...(last ? { last } : {}) });
   const { deny } = await $.env.set("JAUGE_POLICY", JSON.stringify(policy));
@@ -141,10 +151,10 @@ function isUnreadable(usage: Usage, verdict: Verdict): boolean {
   return verdict.isMissing || (usage.fiveHour === undefined && usage.week === undefined);
 }
 
-async function status($: EngineInterface, policy: Policy): Promise<string> {
+async function status($: EngineInterface, policy: Policy, dates: DateDisplay): Promise<string> {
   const { usage, isFresh } = await currentUsage($);
-  return isFresh || !isUnreadable(usage, assess(usage, policy)) ? activeStatus(usage, policy)
-    : unreadableStatus(readFailure, report, policy, await $.clock.now());
+  return isFresh || !isUnreadable(usage, assess(usage, policy)) ? activeStatus(usage, policy, dates)
+    : unreadableStatus(readFailure, report, policy, await $.clock.now(), dates);
 }
 
 async function warn($: EngineInterface, turnId: string, model: string, agentId?: string): Promise<void> {
@@ -175,7 +185,7 @@ export const register: Register = on => {
     const saved = await savedFor($);
     const action = parseCommand(e.args)?.action;
     return { text: action === "resumeOn" || action === "resumeOff"
-      ? resume.command(action, saved.policy) : await apply($, commandPolicy(e.args, saved)) };
+      ? resume.command(action, saved.policy, await localeFor($)) : await apply($, commandPolicy(e.args, saved)) };
   });
 
   on("prompt.submit", async ($, e, next) => {
@@ -219,7 +229,7 @@ export const register: Register = on => {
   });
 
   on("tool.call", { tool: "mcp__jauge__thresholds" }, async ($, e) =>
-    ({ result: await apply($, agentPolicy(e, await savedFor($))) }));
+    ({ result: await apply($, agentPolicy(e, await savedFor($)), true) }));
 
   on("ui.render", { component: "CommandOutput", props: { command: "jauge" } }, ($, e, next) => {
     const { Box, Text } = $.ui.resolve(e);
@@ -261,7 +271,7 @@ export const register: Register = on => {
       if (candidate && (candidate.verdict.stop === e.answer || candidate.verdict.warning && hasWorkLeft(e.answer ?? "")) &&
           resume.hold({ ...candidate, account: taskAccount }, candidate.verdict)) {
         await watch($);
-        $.ui.toast(resume.status());
+        $.ui.toast(resume.status({ locale: await localeFor($) }));
       } else resume.clear();
     }
     return next(e);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseCommand } from "./command.ts";
 import { activeStatus, withAnsi, withoutSlash } from "./display.ts";
-import { causeOf, claudeUsage, codexCommand, codexUsage, GuardError, unavailable, usageStatus } from "./limits.ts";
+import { causeOf, claudeUsage, codexCommand, codexUsage, GuardError, localDateLocale, unavailable, usageStatus } from "./limits.ts";
 import { commandPolicy, promptCommand } from "./policy.ts";
 import type { Policy, Saved } from "./policy.ts";
 import { unconfirmed } from "./resume.ts";
@@ -89,7 +89,7 @@ async function codexHook() {
       await writeState(`${path}.pause`, [...new Set([...watched, ...current])].join("\n"));
     } else if (manual && !verdict.stop) {
       if (paused) await clearPause();
-      snapshot = activeStatus(usage, policy);
+      snapshot = activeStatus(usage, policy, { locale: localDateLocale, includeUTC: true });
     }
   } catch (error) {
     verdict = { stop: error instanceof GuardError ? `Jauge : ${error.message}` : withoutSlash(unavailable(error, policy)) };
@@ -133,7 +133,7 @@ async function main() {
   if (action === "hook") return codexHook();
   if (action === "codex-status" && args.length === 1) {
     const saved = await readCodexPolicy(args[0]!);
-    return console.log(saved.policy ? withoutSlash(await usageStatus(codexUsage, saved.policy)) : "Jauge désactivée pour cette session.");
+    return console.log(saved.policy ? withoutSlash(await usageStatus(codexUsage, saved.policy, true)) : "Jauge désactivée pour cette session.");
   }
   if (action === "codex-login") return launch(codexCommand, ["login", ...args]);
   if (action === "usage") {

@@ -4,6 +4,11 @@ import type { Report, Usage } from "./usage.ts";
 
 export type Tone = "success" | "warning" | "error";
 
+export interface DateDisplay {
+  locale?: string;
+  includeUTC?: boolean;
+}
+
 const tones: Record<string, Tone> = { "●": "success", "▲": "warning", "■": "error", "?": "error" };
 const ansiColors: Record<Tone, number> = { success: 32, warning: 33, error: 31 };
 const dots: Record<Tone, string> = { success: "🟢", warning: "🟠", error: "🔴" };
@@ -34,20 +39,77 @@ function describeAge(ms: number): string {
   return minutes < 60 ? `il y a ${minutes} min` : `il y a ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-export function activeStatus(usage: Usage, policy: Policy): string {
+export function dateLocale(...settings: (string | undefined)[]): string | undefined {
+  const setting = settings.find(value => value?.trim());
+  const language = setting?.trim().split(/[.@]/, 1)[0]?.replaceAll("_", "-");
+  if (!language || language === "C" || language === "POSIX") return undefined;
+  try {
+    return Intl.getCanonicalLocales(language)[0];
+  } catch {
+    return undefined;
+  }
+}
+
+export function localDateTime(timestamp: number | undefined, locale?: string, now = Date.now()): string | undefined {
+  if (timestamp === undefined) return undefined;
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return undefined;
+  const today = new Date(now);
+  const formatter = new Intl.DateTimeFormat(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+    ...(date.toDateString() !== today.toDateString() && {
+      weekday: "short", day: "numeric", month: "short",
+      ...(date.getFullYear() !== today.getFullYear() && { year: "numeric" }),
+    }),
+  });
+  if (formatter.resolvedOptions().locale.split("-")[0] !== "fr") return formatter.format(date);
+  return formatter.formatToParts(date).map(({ type, value }, i, parts) =>
+    type === "literal" && parts[i - 1]?.type === "hour" && parts[i + 1]?.type === "minute" ? " h " : value,
+  ).join("");
+}
+
+function dateLabel(timestamp: number, dates: DateDisplay, now: number): string | undefined {
+  const local = localDateTime(timestamp, dates.locale, now);
+  return local && dates.includeUTC ? `${local} · UTC ${new Date(timestamp).toISOString()}` : local;
+}
+
+export function resetLabel(timestamp: number | undefined, dates: DateDisplay = {}, now = Date.now()): string {
+  if (timestamp === undefined) return "inconnu";
+  const absolute = dateLabel(timestamp, dates, now);
+  if (!absolute) return "inconnu";
+  const seconds = Math.round((timestamp - now) / 1000);
+  const distance = Math.abs(seconds);
+  const relative = new Intl.RelativeTimeFormat(dates.locale, { numeric: "auto" });
+  let countdown: string;
+  if (distance < 60) countdown = relative.format(seconds, "second");
+  else if (distance < 3600) countdown = relative.format(Math.round(seconds / 60), "minute");
+  else if (distance < 86_400) countdown = relative.format(Math.round(seconds / 3600), "hour");
+  else countdown = relative.format(Math.round(seconds / 86_400), "day");
+  return `${countdown} (${absolute})`;
+}
+
+function statusDetails(usage: Usage, policy: Policy, dates: DateDisplay, now: number): string[] {
+  const resets = readingsOf(usage, policy).map(({ label, resetsAt }) =>
+    `${label} : ${resetLabel(resetsAt, dates, now)}`);
+  const reading = usage.readAt === undefined ? undefined : dateLabel(usage.readAt, dates, now);
+  return [...(resets.length ? [`Resets · ${resets.join(" · ")}`] : []), ...(reading ? [`Relevé : ${reading}`] : [])];
+}
+
+export function activeStatus(usage: Usage, policy: Policy, dates: DateDisplay = {}): string {
   const stale = usage.staleSeconds === undefined ? ""
     : ` · quotas illisibles, lecture d'il y a ${usage.staleSeconds} s`;
-  const resets = readingsOf(usage, policy).map(({ label, resetsAt }) =>
-    `${label} : ${resetsAt ? new Date(resetsAt).toISOString() : "inconnue"}`);
-  const reading = usage.readAt === undefined ? "" : `Relevé : ${new Date(usage.readAt).toISOString()}`;
-  return [`Jauge active${stale}`, usageTable(usage, policy), resets.length && `Resets (UTC) · ${resets.join(" · ")}`, reading]
+  return [`Jauge active${stale}`, usageTable(usage, policy), ...statusDetails(usage, policy, dates, Date.now())]
     .filter(Boolean).join("\n");
 }
 
-export function unreadableStatus(cause: string, last: Report | undefined, policy: Policy, now: number): string {
+export function unreadableStatus(cause: string, last: Report | undefined, policy: Policy, now: number, dates: DateDisplay = {}): string {
   const title = `Jauge active · quotas illisibles (${cause}), travail bloqué`;
-  return last ? `${title}\nDernière lecture ${describeAge(now - last.readAt)} :\n${usageTable(last.usage, policy)}`
-    : `${title}\nAucune lecture précédente.`;
+  if (!last) return `${title}\nAucune lecture précédente.`;
+  return [
+    title, `Dernière lecture ${describeAge(now - last.readAt)} :`, usageTable(last.usage, policy),
+    ...statusDetails({ ...last.usage, readAt: last.readAt }, policy, dates, now),
+  ].filter(Boolean).join("\n");
 }
 
 export function unreadableStop(cause: string, last: Report | undefined, policy: Policy, now: number): string {

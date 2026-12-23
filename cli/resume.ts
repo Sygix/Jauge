@@ -1,3 +1,5 @@
+import { resetLabel } from "./display.ts";
+import type { DateDisplay } from "./display.ts";
 import { assess, isKnown, modelReadings } from "./usage.ts";
 import type { Policy } from "./policy.ts";
 import type { Reading, Usage, Verdict } from "./usage.ts";
@@ -50,25 +52,25 @@ export class Resume {
     return this.admission;
   }
 
-  command(action: "resumeOn" | "resumeOff", policy: Policy | null): string {
+  command(action: "resumeOn" | "resumeOff", policy: Policy | null, locale?: string): string {
     if (action === "resumeOff") {
       this.clear();
       return "Jauge : reprise automatique désactivée.";
     }
     if (!policy) return "Jauge : définis d’abord un seuil pour cette session.";
-    if (this.phase !== "off") return this.status();
+    if (this.phase !== "off") return this.status({ locale });
     this.phase = "armed";
-    return this.status();
+    return this.status({ locale });
   }
 
-  status(): string {
+  status(dates: DateDisplay = {}): string {
     if (!this.pause) {
       if (this.phase === "off") return "Reprise automatique désactivée.";
       return this.phase === "armed" ? "Reprise automatique armée pour la prochaine demande."
         : "Reprise automatique active pour la tâche en cours.";
     }
-    const blockers = this.pause.blockers.map(({ label, resetsAt }) =>
-      `${label} (${resetsAt ? new Date(resetsAt).toISOString() : "reset inconnu"})`);
+    const now = Date.now();
+    const blockers = this.pause.blockers.map(({ label, resetsAt }) => `${label} : ${resetLabel(resetsAt, dates, now)}`);
     return `Reprise automatique en attente · ${blockers.join(", ")}. /jauge reprise off pour annuler.`;
   }
 

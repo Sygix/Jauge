@@ -3,14 +3,34 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { splitRow, usageTable, withAnsi, withDots } from "./display.ts";
+import { activeStatus, dateLocale, localDateTime, splitRow, usageTable, withAnsi, withDots } from "./display.ts";
 import { parseCommand } from "./command.ts";
-import { GuardError, unavailable, usageStatus, withRecentFallback } from "./limits.ts";
+import { GuardError, localDateLocale, unavailable, usageStatus, withRecentFallback } from "./limits.ts";
 import { agentPolicy, commandPolicy, promptCommand } from "./policy.ts";
 import { hasWorkLeft, Resume, unconfirmed } from "./resume.ts";
 import { assess, parseClaudeUsage } from "./usage.ts";
 
 const policy = { fiveHour: 80, week: 40, margin: 5 };
+
+test("reset times show a localized countdown and only the agent gets exact UTC timestamps", () => {
+  const now = new Date(2026, 11, 23, 16, 29).getTime();
+  const fiveHourReset = now + 15 * 60_000;
+  const weekReset = new Date(2026, 11, 27, 8, 15).getTime();
+  setSystemTime(now);
+  assert.equal(dateLocale("", "fr_FR.UTF-8", "en_US.UTF-8"), "fr-FR");
+  assert.equal(dateLocale("C.UTF-8", "fr_FR.UTF-8"), undefined);
+  assert.equal(localDateTime(now, "fr-FR"), "16 h 29");
+  assert.match(localDateTime(now, "en-US") ?? "", /^4:29\s*PM$/);
+  const usage = { fiveHour: 20, week: 30, resetsAt: { fiveHour: fiveHourReset, week: weekReset }, readAt: now };
+  const status = activeStatus(usage, policy, { locale: "fr-FR" });
+  assert.match(status, /Resets · 5 h : dans 15 minutes \(16 h 44\) · semaine : dans 4 jours \(.*27 déc\..*8 h 15\)/);
+  assert.match(status, /Relevé : 16 h 29/);
+  assert.doesNotMatch(status, /UTC/);
+  const agentStatus = activeStatus(usage, policy, { locale: "fr-FR", includeUTC: true });
+  assert.ok(agentStatus.includes(`dans 15 minutes (16 h 44 · UTC ${new Date(fiveHourReset).toISOString()})`));
+  assert.ok(agentStatus.includes(`Relevé : 16 h 29 · UTC ${new Date(now).toISOString()}`));
+  assert.match(activeStatus(usage, policy, { locale: "en-US" }), /in 15 minutes \(4:44\s*PM\)/);
+});
 
 test("thresholds can be written the way they are spoken", () => {
   const set = (fiveHour?: number, week?: number) => ({ action: "set",
@@ -268,6 +288,8 @@ test("a block on unreadable usage shows the last reading and the thresholds", as
     "Dernière lecture il y a 1 h 5 min :",
     "● 5 h      ███░░░░░░░   23 % · seuil 80 %",
     "● semaine  █░░░░░░░░░   10 % · seuil 40 %",
+    "Resets · 5 h : inconnu · semaine : inconnu",
+    `Relevé : ${localDateTime(start, localDateLocale)}`,
   ].join("\n"));
 });
 

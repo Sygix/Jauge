@@ -107,7 +107,7 @@ In Claude Code and OpenCode, enter `/jauge reprise on` before starting a task in
 
 - If you send a message during the pause, Jauge checks immediately. A blocked message is not queued. An accepted message takes the place of the automatic continuation.
 - Resuming keeps the existing thresholds. If the task hits a threshold again, Jauge pauses it again. It does not resume a completed task or one you interrupted.
-- `/jauge status` shows the pause and the reported reset times. `/jauge reprise off` cancels automatic resumption while keeping the thresholds active.
+- `/jauge status` shows the pause, the time remaining until each reported reset, and the corresponding date and time on your computer. When the agent reads the status, it also gets the exact UTC timestamp. `/jauge reprise off` cancels automatic resumption while keeping the thresholds active.
 - Jauge only resumes automatically when it can verify the account. OpenCode with ChatGPT requires a Codex version that reports the selected workspace.
 - Leave the Claude Code session or the OpenCode server running. Closing it or reloading the plugin cancels the pending automatic continuation. Codex CLI supports checking and continuing manually after a reset.
 

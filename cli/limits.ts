@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { activeStatus, unreadableStatus, unreadableStop } from "./display.ts";
+import { activeStatus, dateLocale, unreadableStatus, unreadableStop } from "./display.ts";
 import { describe } from "./policy.ts";
 import { claudeAccount } from "./resume.ts";
 import type { Policy } from "./policy.ts";
@@ -17,6 +17,7 @@ import type { Report, Usage } from "./usage.ts";
 const exec = promisify(execFile);
 const localCodex = fileURLToPath(new URL("./node_modules/.bin/codex", import.meta.url));
 export const codexCommand = existsSync(localCodex) ? localCodex : "codex";
+export const localDateLocale = dateLocale(process.env.LC_ALL, process.env.LC_TIME, process.env.LANG);
 
 const maxStaleMs = 5 * 60_000;
 
@@ -163,12 +164,13 @@ export function readCodex(): Promise<Usage> {
   });
 }
 
-export async function usageStatus(read: () => Promise<Usage>, policy: Policy): Promise<string> {
+export async function usageStatus(read: () => Promise<Usage>, policy: Policy, includeUTC = false): Promise<string> {
+  const dates = { locale: localDateLocale, includeUTC };
   try {
-    return activeStatus(await read(), policy);
+    return activeStatus(await read(), policy, dates);
   } catch (error) {
     if (error instanceof GuardError) return `${describe(policy)}\nTravail bloqué : ${error.message}`;
-    return unreadableStatus(causeOf(error), lastReport(error), policy, Date.now());
+    return unreadableStatus(causeOf(error), lastReport(error), policy, Date.now(), dates);
   }
 }
 
