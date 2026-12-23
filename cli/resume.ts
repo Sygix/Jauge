@@ -58,8 +58,7 @@ export class Resume {
       return "Jauge : reprise automatique désactivée.";
     }
     if (!policy) return "Jauge : définis d’abord un seuil pour cette session.";
-    if (this.phase !== "off") return this.status({ locale });
-    this.phase = "armed";
+    if (this.phase === "off") this.phase = "armed";
     return this.status({ locale });
   }
 

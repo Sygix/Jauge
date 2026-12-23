@@ -184,8 +184,11 @@ export const register: Register = on => {
   on("command.run", { command: "jauge" }, async ($, e) => {
     const saved = await savedFor($);
     const action = parseCommand(e.args)?.action;
-    return { text: action === "resumeOn" || action === "resumeOff"
-      ? resume.command(action, saved.policy, await localeFor($)) : await apply($, commandPolicy(e.args, saved)) };
+    if (action === "resumeOn" || action === "resumeOff") {
+      const locale = action === "resumeOn" && resume.pause ? await localeFor($) : undefined;
+      return { text: resume.command(action, saved.policy, locale) };
+    }
+    return { text: await apply($, commandPolicy(e.args, saved)) };
   });
 
   on("prompt.submit", async ($, e, next) => {

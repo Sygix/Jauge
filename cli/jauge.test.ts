@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { activeStatus, dateLocale, localDateTime, splitRow, usageTable, withAnsi, withDots } from "./display.ts";
+import { activeStatus, dateLocale, localDateTime, resetLabel, splitRow, usageTable, withAnsi, withDots } from "./display.ts";
 import { parseCommand } from "./command.ts";
 import { GuardError, localDateLocale, unavailable, usageStatus, withRecentFallback } from "./limits.ts";
 import { agentPolicy, commandPolicy, promptCommand } from "./policy.ts";
@@ -30,6 +30,16 @@ test("reset times show a localized countdown and only the agent gets exact UTC t
   assert.ok(agentStatus.includes(`dans 15 minutes (16 h 44 · UTC ${new Date(fiveHourReset).toISOString()})`));
   assert.ok(agentStatus.includes(`Relevé : 16 h 29 · UTC ${new Date(now).toISOString()}`));
   assert.match(activeStatus(usage, policy, { locale: "en-US" }), /in 15 minutes \(4:44\s*PM\)/);
+});
+
+test("countdowns show elapsed units rather than calendar days and promote round units", () => {
+  const now = new Date(2026, 11, 23, 23, 30).getTime();
+  const afterMidnight = new Date(2026, 11, 25, 0, 0).getTime();
+  const dates = { locale: "fr-FR" };
+  assert.match(resetLabel(afterMidnight, dates, now), /^dans 1 jour \(.*25 déc\./);
+  assert.match(resetLabel(now, dates, afterMidnight), /^il y a 1 jour \(.*23 déc\./);
+  assert.match(resetLabel(now + 3_599_000, dates, now), /^dans 1 heure /);
+  assert.match(resetLabel(now + 86_399_000, dates, now), /^dans 1 jour /);
 });
 
 test("thresholds can be written the way they are spoken", () => {

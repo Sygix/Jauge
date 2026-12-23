@@ -78,14 +78,17 @@ export function resetLabel(timestamp: number | undefined, dates: DateDisplay = {
   if (timestamp === undefined) return "inconnu";
   const absolute = dateLabel(timestamp, dates, now);
   if (!absolute) return "inconnu";
-  const seconds = Math.round((timestamp - now) / 1000);
-  const distance = Math.abs(seconds);
-  const relative = new Intl.RelativeTimeFormat(dates.locale, { numeric: "auto" });
+  const distance = Math.abs(timestamp - now) / 1000;
+  const seconds = Math.round(distance);
+  const minutes = Math.round(distance / 60);
+  const hours = Math.round(distance / 3600);
+  const sign = timestamp < now ? -1 : 1;
+  const relative = new Intl.RelativeTimeFormat(dates.locale, { numeric: seconds === 0 ? "auto" : "always" });
   let countdown: string;
-  if (distance < 60) countdown = relative.format(seconds, "second");
-  else if (distance < 3600) countdown = relative.format(Math.round(seconds / 60), "minute");
-  else if (distance < 86_400) countdown = relative.format(Math.round(seconds / 3600), "hour");
-  else countdown = relative.format(Math.round(seconds / 86_400), "day");
+  if (seconds < 60) countdown = relative.format(sign * seconds, "second");
+  else if (minutes < 60) countdown = relative.format(sign * minutes, "minute");
+  else if (hours < 24) countdown = relative.format(sign * hours, "hour");
+  else countdown = relative.format(sign * Math.round(distance / 86_400), "day");
   return `${countdown} (${absolute})`;
 }
 
@@ -93,7 +96,10 @@ function statusDetails(usage: Usage, policy: Policy, dates: DateDisplay, now: nu
   const resets = readingsOf(usage, policy).map(({ label, resetsAt }) =>
     `${label} : ${resetLabel(resetsAt, dates, now)}`);
   const reading = usage.readAt === undefined ? undefined : dateLabel(usage.readAt, dates, now);
-  return [...(resets.length ? [`Resets · ${resets.join(" · ")}`] : []), ...(reading ? [`Relevé : ${reading}`] : [])];
+  const details: string[] = [];
+  if (resets.length) details.push(`Resets · ${resets.join(" · ")}`);
+  if (reading) details.push(`Relevé : ${reading}`);
+  return details;
 }
 
 export function activeStatus(usage: Usage, policy: Policy, dates: DateDisplay = {}): string {
