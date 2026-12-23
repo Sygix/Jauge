@@ -1,17 +1,14 @@
-import type { EngineInterface, Register } from "claude-code";
-import { commandPolicy } from "../policy.ts";
+import type { EngineInterface, Register, RenderElement } from "claude-code";
+import { activeStatus, splitRow, unreadableStatus, unreadableStop } from "../display.ts";
+import { commandPolicy, isStatus } from "../policy.ts";
 import type { Policy } from "../policy.ts";
 import { assess, claudeUsageArgs, parseClaudeUsage, signOff } from "../usage.ts";
-import type { Usage, Verdict } from "../usage.ts";
+import type { Report, Usage, Verdict } from "../usage.ts";
 
 const refreshMs = 60_000;
 const maxAgeMs = 5 * 60_000;
-const failed = "Jauge : contrôle des quotas en erreur. Aucun nouveau travail autorisé. Tape /jauge off pour désactiver la jauge.";
-
-interface Report {
-  readAt: number;
-  usage: Usage;
-}
+const readFailure = "réseau ou serveur injoignable ?";
+const failed = "Jauge : contrôle des quotas en erreur, travail bloqué. /jauge off pour désactiver.";
 
 let report: Report | undefined;
 let attemptedAt = -Infinity;
@@ -35,7 +32,7 @@ async function refresh($: EngineInterface): Promise<void> {
   }
 }
 
-async function currentUsage($: EngineInterface): Promise<Usage | undefined> {
+async function currentUsage($: EngineInterface): Promise<{ usage: Usage; isFresh: boolean }> {
   const { rateLimits } = await $.session.usage();
   const started = await $.clock.now();
   report ??= await $.store.get("report") as Report | undefined;
@@ -50,20 +47,33 @@ async function currentUsage($: EngineInterface): Promise<Usage | undefined> {
   }
   const isUsable = report && await $.clock.now() - report.readAt <= maxAgeMs;
   const read = isUsable ? report!.usage : undefined;
-  if (!read && fiveHour === undefined && week === undefined) return undefined;
   const highest = (...values: (number | undefined)[]) => {
     const known = values.filter(value => value !== undefined);
     return known.length ? Math.max(...known) : undefined;
   };
-  return { fiveHour: highest(fiveHour, read?.fiveHour), week: highest(week, read?.week), models: read?.models };
+  return {
+    usage: { fiveHour: highest(fiveHour, read?.fiveHour), week: highest(week, read?.week), models: read?.models },
+    isFresh: read !== undefined,
+  };
 }
 
 async function check($: EngineInterface, model?: string): Promise<Verdict> {
   const policy = await policyFor($);
   if (!policy) return {};
-  const usage = await currentUsage($);
-  if (usage) return assess(usage, policy, model);
-  return { stop: "Jauge : impossible de lire les quotas. Aucun nouveau travail autorisé. Réessaie dans un instant ou tape /jauge off." };
+  const { usage, isFresh } = await currentUsage($);
+  const verdict = assess(usage, policy, model);
+  return isFresh || !isUnreadable(usage, verdict) ? verdict
+    : { stop: unreadableStop(readFailure, report, policy, await $.clock.now()) };
+}
+
+function isUnreadable(usage: Usage, verdict: Verdict): boolean {
+  return verdict.isMissing || (usage.fiveHour === undefined && usage.week === undefined);
+}
+
+async function status($: EngineInterface, policy: Policy): Promise<string> {
+  const { usage, isFresh } = await currentUsage($);
+  return isFresh || !isUnreadable(usage, assess(usage, policy)) ? activeStatus(usage, policy)
+    : unreadableStatus(readFailure, report, policy, await $.clock.now());
 }
 
 async function warn($: EngineInterface, turnId: string, model: string, agentId?: string): Promise<void> {
@@ -90,10 +100,21 @@ export const register: Register = on => {
   });
 
   on("command.run", { command: "jauge" }, async ($, e) => {
-    const { policy, text } = commandPolicy(e.args, await policyFor($));
+    const { policy, text: summary } = commandPolicy(e.args, await policyFor($));
     await $.store.set(`session:${await $.session.id()}`, { policy });
     const { deny } = await $.env.set("JAUGE_POLICY", JSON.stringify(policy));
-    return { text: deny ? `${text} Les processus claude lancés par cette session ne sont pas couverts : ${deny}` : text };
+    const text = policy && isStatus(e.args) ? await status($, policy) : summary;
+    return { text: deny ? `${text}\nLes processus claude lancés par cette session ne sont pas couverts : ${deny}` : text };
+  });
+
+  on("ui.render", { component: "CommandOutput", props: { command: "jauge" } }, ($, e, next) => {
+    const { Box, Text } = $.ui.resolve(e);
+    const [title, ...rows] = e.props.text.replace(/^jauge: /, "").split("\n");
+    if (e.props.isErrored || !rows.length) return next(e);
+    return h(Box, { flexDirection: "column" },
+      h(Text, { weight: "semibold" }, title),
+      ...rows.map(row => h(Text, { mono: true, wrap: "truncate-end" },
+        ...splitRow(row).map(({ text, tone }) => h(Text, tone ? { color: tone } : {}, text))))) as RenderElement;
   });
 
   on("turn.step", async function* ($, e, next) {

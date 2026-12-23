@@ -2,8 +2,9 @@
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { claudeUsage, codexCommand, codexUsage, GuardError, unavailable } from "./limits.ts";
-import { commandPolicy, promptCommand } from "./policy.ts";
+import { withAnsi } from "./display.ts";
+import { causeOf, claudeUsage, codexCommand, codexUsage, GuardError, unavailable, usageStatus } from "./limits.ts";
+import { commandPolicy, isStatus, promptCommand } from "./policy.ts";
 import type { Policy } from "./policy.ts";
 import { assess, signOff } from "./usage.ts";
 import type { Verdict } from "./usage.ts";
@@ -25,14 +26,15 @@ async function codexHook() {
       await mkdir(folder, { recursive: true });
       await Bun.write(file, JSON.stringify(update.policy));
     }
-    return print({ continue: false, stopReason: update.text });
+    const text = policy && isStatus(command) ? await usageStatus(() => codexUsage(hookFreshMs), policy) : update.text;
+    return print({ continue: false, systemMessage: withAnsi(text) });
   }
   if (!policy) return;
   let verdict: Verdict;
   try {
     verdict = assess(await codexUsage(hookFreshMs), policy);
   } catch (error) {
-    verdict = { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error) };
+    verdict = { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error, policy) };
   }
   const { stop, warning, notice } = verdict;
   if (stop && event === "SubagentStart") {
@@ -83,6 +85,7 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error(error.code || error.killed ? unavailable(error) : `Jauge : ${error.message}`);
+  const { code, killed } = error.cause ?? error;
+  console.error(code || killed ? `Jauge : quotas illisibles (${causeOf(error)}).` : `Jauge : ${error.message}`);
   process.exitCode = 1;
 });

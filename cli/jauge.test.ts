@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GuardError, withRecentFallback } from "./limits.ts";
+import { splitRow, usageTable, withAnsi, withDots } from "./display.ts";
+import { GuardError, unavailable, usageStatus, withRecentFallback } from "./limits.ts";
 import { commandPolicy, promptCommand } from "./policy.ts";
 import { assess, parseClaudeUsage } from "./usage.ts";
 
@@ -30,7 +31,7 @@ test("assess allows, warns, then stops", () => {
 });
 
 test("assess stops on a missing requested counter", () => {
-  assert.match(assess({ fiveHour: undefined, week: 10 }, policy).stop ?? "", /indisponible/);
+  assert.match(assess({ fiveHour: undefined, week: 10 }, policy).stop ?? "", /5 h non communiqué \(seuil 80 %\)/);
 });
 
 test("assess watches an unset weekly counter at 95 %", () => {
@@ -94,4 +95,40 @@ test("a failed read uses a recent reading, then blocks", async () => {
   await assert.rejects(withRecentFallback("claude", async () => { throw new GuardError("compte"); }), /compte/);
   setSystemTime(start + 5 * 60_000 + 1);
   await assert.rejects(withRecentFallback("claude", fail), /offline/);
+});
+
+test("a block on unreadable usage shows the last reading and the thresholds", async () => {
+  const fail = async () => { throw Object.assign(new Error("offline"), { killed: true }); };
+  const start = Date.now();
+  setSystemTime(start);
+  const first = await withRecentFallback("claude", fail).catch(error => unavailable(error, policy));
+  assert.match(String(first), /délai dépassé.*Aucune lecture précédente/);
+  await withRecentFallback("claude", async () => ({ fiveHour: 23, week: 10 }));
+  setSystemTime(start + 65 * 60_000);
+  const failure = await withRecentFallback("claude", fail).catch(error => error);
+  assert.equal(unavailable(failure, policy),
+    "Jauge : quotas illisibles (délai dépassé), travail bloqué. Dernière lecture il y a 1 h 5 min : 5 h 23/80 %, semaine 10/40 %. Réessaie ou désactive la jauge.");
+  assert.equal(await usageStatus(async () => { throw failure; }, policy), [
+    "Jauge active · quotas illisibles (délai dépassé), travail bloqué",
+    "Dernière lecture il y a 1 h 5 min :",
+    "● 5 h      ███░░░░░░░   23 % · seuil 80 %",
+    "● semaine  █░░░░░░░░░   10 % · seuil 40 %",
+  ].join("\n"));
+});
+
+test("the usage table marks each level", () => {
+  assert.equal(usageTable({ fiveHour: 76, week: 40, models: [{ name: "Fable", percent: 0 }] }, policy), [
+    "▲ 5 h              ████████░░   76 % · seuil 80 %",
+    "■ semaine          ████░░░░░░   40 % · seuil 40 %",
+    "● semaine (Fable)  ░░░░░░░░░░    0 % · seuil 40 %",
+  ].join("\n"));
+  assert.match(usageTable({ week: 100 }, policy), /^\? 5 h .*non communiqué · seuil 80 %\n■ semaine  █{10}  100 %/);
+});
+
+test("colors only touch the mark and the bar", () => {
+  const row = "▲ 5 h  ████████░░   76 % · seuil 80 %";
+  assert.equal(withAnsi(`Jauge active\n${row}`),
+    "Jauge active\n\x1b[33m▲\x1b[39m 5 h  \x1b[33m████████░░\x1b[39m   76 % · seuil 80 %");
+  assert.equal(withDots(row), row.replace("▲", "🟠"));
+  assert.equal(splitRow(row).map(({ text }) => text).join(""), row);
 });

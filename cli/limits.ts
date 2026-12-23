@@ -7,8 +7,10 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { activeStatus, unreadableStatus, unreadableStop } from "./display.ts";
+import type { Policy } from "./policy.ts";
 import { claudeUsageArgs, parseClaudeUsage } from "./usage.ts";
-import type { Usage } from "./usage.ts";
+import type { Report, Usage } from "./usage.ts";
 
 const exec = promisify(execFile);
 const localCodex = fileURLToPath(new URL("./node_modules/.bin/codex", import.meta.url));
@@ -17,6 +19,15 @@ export const codexCommand = existsSync(localCodex) ? localCodex : "codex";
 const maxStaleMs = 5 * 60_000;
 
 export class GuardError extends Error {}
+
+class ReadError extends Error {
+  last?: Report;
+
+  constructor(cause: unknown, last?: Report) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.last = last;
+  }
+}
 
 export async function withRecentFallback(name: string, read: () => Promise<Usage>, freshMs = 0): Promise<Usage> {
   const directory = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "jauge");
@@ -34,7 +45,7 @@ export async function withRecentFallback(name: string, read: () => Promise<Usage
     return usage;
   } catch (error) {
     if (error instanceof GuardError) throw error;
-    if (!(age() >= 0 && age() <= maxStaleMs)) throw error;
+    if (!(age() >= 0 && age() <= maxStaleMs)) throw new ReadError(error, saved ?? undefined);
     return { ...saved.usage, staleSeconds: Math.round(age() / 1000) };
   }
 }
@@ -132,10 +143,27 @@ export function readCodex(): Promise<Usage> {
   });
 }
 
-export function unavailable(error: unknown): string {
-  const { code, killed } = (error ?? {}) as { code?: unknown; killed?: boolean };
-  const cause = killed ? "délai dépassé"
+export async function usageStatus(read: () => Promise<Usage>, policy: Policy): Promise<string> {
+  try {
+    return activeStatus(await read(), policy);
+  } catch (error) {
+    if (error instanceof GuardError) return `Jauge active · travail bloqué\n${error.message}`;
+    return unreadableStatus(causeOf(error), lastReport(error), policy, Date.now());
+  }
+}
+
+function lastReport(error: unknown): Report | undefined {
+  return error instanceof ReadError ? error.last : undefined;
+}
+
+export function causeOf(error: unknown): string {
+  const source = error instanceof ReadError ? error.cause : error;
+  const { code, killed } = (source ?? {}) as { code?: unknown; killed?: boolean };
+  return killed ? "délai dépassé"
     : code === "ENOENT" ? "commande claude ou codex introuvable"
     : "réponse inattendue";
-  return `Jauge : impossible de vérifier les quotas (${cause}). Aucun nouveau travail autorisé. Réessaie dans un instant ou désactive la jauge.`;
+}
+
+export function unavailable(error: unknown, policy: Policy): string {
+  return unreadableStop(causeOf(error), lastReport(error), policy, Date.now());
 }

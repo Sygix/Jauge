@@ -83,8 +83,16 @@ Start your client as usual, then type in the session:
 | --- | --- | --- |
 | Set both thresholds | `/jauge 80 40` | `jauge 80 40` |
 | Set the 5-hour threshold only | `/jauge 80` | `jauge 80` |
-| Show the thresholds | `/jauge status` | `jauge status` |
+| Show usage and thresholds | `/jauge status` | `jauge status` |
 | Turn them off | `/jauge off` | `jauge off` |
+
+- **Status:** one line per limit, with a green, orange or red mark for usage below, near or at the threshold. In OpenCode, only the mark is colored.
+
+  ```text
+  Jauge active
+  ● 5 h      █░░░░░░░░░    6 % · seuil 90 %
+  ▲ semaine  █████████░   86 % · seuil 90 %
+  ```
 
 - **Warning margin:** `80` warns from 75 %. A threshold of 5 or less therefore stops the work almost at once.
 - **Weekly limit:** with `/jauge 80`, it is still watched, at 95 %, when your subscription reports one.
@@ -243,7 +251,7 @@ You cannot check that the user approved the Codex hooks.
 
 Reading usage runs no model turn.
 
-If a read fails, Jauge uses the last successful one for up to five minutes. After that, or if a counter you set a threshold for is missing, new work is blocked. `off` always lifts the block.
+If a read fails, Jauge uses the last successful one for up to five minutes. After that, or if a counter you set a threshold for is missing, new work is blocked. The message gives the last reading, its age and your thresholds, so you can tell a failed read from a threshold that was reached. `off` always lifts the block.
 
 A weekly limit that covers a single Claude model only stops requests to that model.
 

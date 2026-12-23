@@ -9,8 +9,14 @@ export interface Usage {
   staleSeconds?: number;
 }
 
+export interface Report {
+  readAt: number;
+  usage: Usage;
+}
+
 export interface Verdict {
   stop?: string;
+  isMissing?: boolean;
   warning?: string;
   notice?: string;
 }
@@ -55,23 +61,41 @@ function appliesTo(name: string | undefined, model: string | undefined): boolean
   return model !== undefined && model.toLowerCase().includes(family);
 }
 
-export function assess(usage: Usage, policy: Policy, model?: string): Verdict {
-  const readings: { label: string; used?: number; limit: number }[] = [];
+interface Reading {
+  label: string;
+  used?: number;
+  limit: number;
+}
+
+export function readingsOf(usage: Usage, policy: Policy, isWatched: (name?: string) => boolean = () => true): Reading[] {
+  const readings: Reading[] = [];
   for (const [key, label] of [["fiveHour", "5 h"], ["week", "semaine"]] as const) {
     const used = usage[key];
     if (policy[key] === undefined && used === undefined) continue;
     readings.push({ label, used, limit: policy[key] ?? 95 });
   }
   for (const { name, percent } of usage.models ?? []) {
-    if (!appliesTo(name, model)) continue;
+    if (!isWatched(name)) continue;
     readings.push({ label: `semaine (${name ?? "quota spécifique"})`, used: percent, limit: policy.week ?? 95 });
   }
+  return readings;
+}
+
+export function isKnown(used: number | undefined): used is number {
+  return used !== undefined && Number.isFinite(used) && used >= 0;
+}
+
+export function assess(usage: Usage, policy: Policy, model?: string): Verdict {
+  const readings = readingsOf(usage, policy, name => appliesTo(name, model));
   for (const { label, used, limit } of readings) {
-    if (used === undefined || !Number.isFinite(used) || used < 0) {
-      return { stop: `Jauge : quota ${label} indisponible. Aucun nouveau travail autorisé.` };
+    if (!isKnown(used)) {
+      return {
+        stop: `Jauge : quota ${label} non communiqué (seuil ${limit} %), travail bloqué.`,
+        isMissing: true,
+      };
     }
     if (used >= limit) {
-      return { stop: `Jauge : ${label} à ${used} % (seuil ${limit} %). Travail mis en pause.` };
+      return { stop: `Jauge : ${label} à ${used} % (seuil ${limit} %), travail en pause.` };
     }
   }
   const near = readings.find(({ used, limit }) => used! >= limit - policy.margin);

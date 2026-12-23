@@ -1,7 +1,8 @@
 import { Plugin } from "@opencode/plugin";
 import { homedir } from "node:os";
-import { claudeUsage, codexUsage, GuardError, readCodex, unavailable } from "./limits.ts";
-import { commandPolicy } from "./policy.ts";
+import { withDots } from "./display.ts";
+import { claudeUsage, codexUsage, GuardError, readCodex, unavailable, usageStatus } from "./limits.ts";
+import { commandPolicy, isStatus } from "./policy.ts";
 import type { Policy } from "./policy.ts";
 import { assess, signOff } from "./usage.ts";
 import type { Usage, Verdict } from "./usage.ts";
@@ -51,11 +52,13 @@ export default Plugin.define({
           if (update.policy !== current) await ctx.storage.set(`session:${sessionID}`, { policy: update.policy && { ...update.policy } });
           text = update.text;
           if (update.policy) {
-            const session = await ctx.session.get({ sessionID });
-            if (session.model?.providerID === "openai") {
+            const { model } = await ctx.session.get({ sessionID });
+            if (isStatus(args) && model && providerIds.some(id => id === model.providerID)) {
+              text = withDots(await usageStatus(() => readUsage(model.providerID, model.id), update.policy));
+            } else if (model?.providerID === "openai") {
               const key = await openAiSetupKey().catch(() => undefined);
               if (!key || !(await ctx.storage.get(key))) {
-                text += " Les appels OpenAI sont bloqués en attendant `/jauge setup`.";
+                text += ". Les appels OpenAI sont bloqués en attendant `/jauge setup`.";
               }
             }
           }
@@ -101,7 +104,7 @@ export default Plugin.define({
       try {
         return assess(await reading, policy, id);
       } catch (error) {
-        return { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error) };
+        return { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error, policy) };
       }
     }
 
