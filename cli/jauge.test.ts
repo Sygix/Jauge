@@ -23,7 +23,10 @@ test("thresholds can be written the way they are spoken", () => {
     ["semaine soixante et onze", set(undefined, 71)], ["week 100", set(undefined, 100)],
     ["", { action: "status" }], ["statut", { action: "status" }],
     ["on", { action: "on" }], ["Réactive", { action: "on" }], ["OFF", { action: "off" }],
-    ...["0", "101", "abc", "80 40 20", "80.5", "90,5", "5h", "5h 90 80", "5h 90 5h 80", "constructor"]
+    ["90 pour-cent", set(90)], ["quatre-vingt-dix pour  cent", set(90)], ["90 pour\u00a0cent", set(90)], ["90 pour 100", set(90)],
+    ["soixante-onze", set(71)], ["vingt-un", set(21)], ["quatre-vingt-et-un", set(81)], ["quatre-vingt-onze", set(91)],
+    ["5 heures 90 %. Semaine 80 %.", set(90, 80)],
+    ...["cent dix", "80-90", "-5", "5h cent dix", "quatre-vingt-dix quatre-vingts", "active", "0", "101", "abc", "80 40 20", "80.5", "90,5", "5h", "5h 90 80", "5h 90 5h 80", "constructor"]
       .map((text): [string, undefined] => [text, undefined]),
   ];
   for (const [text, expected] of cases) assert.deepEqual(parseCommand(text), expected, text);
@@ -53,6 +56,8 @@ test("the agent can set or lower thresholds, never loosen them", () => {
   const fiveHourOnly = { fiveHour: 80, margin: 5 };
   assert.equal(agentPolicy({ week: 96 }, { policy: fiveHourOnly }).policy, fiveHourOnly);
   assert.equal(agentPolicy({}, saved).isStatus, true);
+  assert.match(agentPolicy({}, { policy: null }).text, /Tu peux en poser un/);
+  assert.match(agentPolicy({ fiveHour: 90 }, saved).text, /taper : \/jauge 5h 90 semaine 40/);
 });
 
 test("assess allows, warns, then stops", () => {
@@ -96,7 +101,7 @@ test("promptCommand only catches Jauge commands", () => {
   assert.equal(promptCommand("/jauge typo")?.trim(), "typo");
   assert.equal(promptCommand("Jauge 5 heures 90 %")?.trim(), "5 heures 90 %");
   assert.equal(promptCommand("jauge on")?.trim(), "on");
-  for (const prompt of ["jauge semaine de tests", "jauge les performances", "jauge offre", "/jaugeage", "explique jauge 80"]) {
+  for (const prompt of ["Jauge les deux.", "jauge un", "jauge trois", "jauge sur 10", "jauge active ?", "jauge semaine de tests", "jauge les performances", "jauge offre", "/jaugeage", "explique jauge 80"]) {
     assert.equal(promptCommand(prompt), undefined, prompt);
   }
 });
@@ -141,7 +146,7 @@ test("a block on unreadable usage shows the last reading and the thresholds", as
   setSystemTime(start + 65 * 60_000);
   const failure = await withRecentFallback("claude", fail).catch(error => error);
   assert.equal(unavailable(failure, policy),
-    "Jauge : quotas illisibles (délai dépassé), travail bloqué. Dernière lecture il y a 1 h 5 min, 5 h : 23 % (seuil 80 %), semaine : 10 % (seuil 40 %). Réessaie, ou tape « jauge off » pour désactiver.");
+    "Jauge : quotas illisibles (délai dépassé), travail bloqué. Dernière lecture il y a 1 h 5 min, 5 h : 23 % (seuil 80 %), semaine : 10 % (seuil 40 %). Réessaie, ou tape /jauge off pour désactiver.");
   assert.equal(await usageStatus(async () => { throw failure; }, policy), [
     "Jauge active · quotas illisibles (délai dépassé), travail bloqué",
     "Dernière lecture il y a 1 h 5 min :",
@@ -170,4 +175,21 @@ test("colors only touch the mark and the bar", () => {
 test("a sign-in problem keeps the thresholds visible", async () => {
   const text = await usageStatus(async () => { throw new GuardError("Connecte Codex."); }, policy);
   assert.equal(text, "Jauge active · arrêt à 80 % sur 5 h et 40 % sur la semaine\nTravail bloqué : Connecte Codex.");
+});
+
+test("the Codex hook keeps thresholds saved by an earlier version", async () => {
+  const file = join(directory, "s1.json");
+  await Bun.write(file, JSON.stringify(policy));
+  const send = async (prompt: string) => {
+    const input = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "s1", prompt });
+    const child = Bun.spawn([process.execPath, "--no-env-file", "--config=/dev/null", join(import.meta.dir, "jauge.ts"), "hook"],
+      { stdin: new Blob([input]), env: { ...process.env, PLUGIN_DATA: directory } });
+    return JSON.parse(await new Response(child.stdout).text());
+  };
+  const off = await send("jauge off");
+  assert.equal(off.continue, false);
+  assert.match(off.systemMessage, /seuils gardés : 80 % sur 5 h et 40 % sur la semaine \(jauge on/);
+  assert.equal((await Bun.file(file).json()).policy, null);
+  await send("jauge on");
+  assert.deepEqual((await Bun.file(file).json()).policy, policy);
 });

@@ -1,4 +1,4 @@
-import { parseCommand } from "./command.ts";
+import { isAddressed, parseCommand } from "./command.ts";
 import type { Thresholds } from "./command.ts";
 
 export interface Policy extends Thresholds {
@@ -16,7 +16,7 @@ export interface Update extends Saved {
 }
 
 const defaultLimit = 95;
-const examples = "jauge 5h 90 semaine 80 · jauge 5h 90 · jauge semaine 80 · jauge on · jauge off";
+const examples = "/jauge 5h 90 semaine 80 · /jauge 5h 90 · /jauge semaine 80 · /jauge on · /jauge off";
 
 export function commandPolicy(args: string, saved: Saved): Update {
   const command = parseCommand(args);
@@ -58,7 +58,7 @@ export function agentPolicy(input: unknown, saved: Saved): Update {
   };
   const isLooser = (key: keyof Thresholds) => (next[key] ?? defaultLimit) > (policy?.[key] ?? defaultLimit);
   if (policy && (isLooser("fiveHour") || isLooser("week"))) {
-    const command = `jauge 5h ${next.fiveHour ?? defaultLimit} semaine ${next.week ?? defaultLimit}`;
+    const command = `/jauge 5h ${next.fiveHour ?? defaultLimit} semaine ${next.week ?? defaultLimit}`;
     return refuse(`Seul l'utilisateur peut augmenter un seuil. Propose-lui de taper : ${command}`);
   }
   return { policy: next, last: next, text: describe(next) };
@@ -80,7 +80,7 @@ export const agentTool = {
 export function promptCommand(prompt: string): string | undefined {
   const [, slash, args] = /^(\/?)jauge(?=$|[\s:,.!?])(.*)$/is.exec(prompt.trim()) ?? [];
   if (args === undefined) return undefined;
-  return slash || parseCommand(args) || /^\s*\d/.test(args) ? args : undefined;
+  return slash || isAddressed(args) ? args : undefined;
 }
 
 function describeLimits(policy: Policy): string {
@@ -91,6 +91,6 @@ function describeLimits(policy: Policy): string {
 
 export function describe(policy: Policy | null, last?: Policy): string {
   if (policy) return `Jauge active · arrêt à ${describeLimits(policy)}`;
-  return last ? `Jauge désactivée · « jauge on » reprend l'arrêt à ${describeLimits(last)}`
+  return last ? `Jauge désactivée · seuils gardés : ${describeLimits(last)} (/jauge on pour les remettre)`
     : `Jauge désactivée pour cette session. Exemples : ${examples}`;
 }

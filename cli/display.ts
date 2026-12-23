@@ -49,7 +49,7 @@ export function unreadableStatus(cause: string, last: Report | undefined, policy
 export function unreadableStop(cause: string, last: Report | undefined, policy: Policy, now: number): string {
   const reading = last ? `Dernière lecture ${describeAge(now - last.readAt)}, ${inlineUsage(last.usage, policy)}.`
     : "Aucune lecture précédente.";
-  return `Jauge : quotas illisibles (${cause}), travail bloqué. ${reading} Réessaie, ou tape « jauge off » pour désactiver.`;
+  return `Jauge : quotas illisibles (${cause}), travail bloqué. ${reading} Réessaie, ou tape /jauge off pour désactiver.`;
 }
 
 export function splitRow(line: string): { text: string; tone?: Tone }[] {
@@ -65,6 +65,10 @@ function mapRows(text: string, map: (part: { text: string; tone?: Tone }, index:
 
 export function withAnsi(text: string): string {
   return mapRows(text, part => part.tone ? `\x1b[${ansiColors[part.tone]}m${part.text}\x1b[39m` : part.text);
+}
+
+export function withoutSlash(text: string): string {
+  return text.replaceAll("/jauge ", "jauge ");
 }
 
 export function withDots(text: string): string {

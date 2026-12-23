@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { withAnsi } from "./display.ts";
+import { withAnsi, withoutSlash } from "./display.ts";
 import { causeOf, claudeUsage, codexCommand, codexUsage, GuardError, unavailable, usageStatus } from "./limits.ts";
 import { commandPolicy, promptCommand } from "./policy.ts";
 import type { Policy, Saved } from "./policy.ts";
@@ -29,14 +29,14 @@ async function codexHook() {
       await Bun.write(file, JSON.stringify({ policy: update.policy, last: update.last }));
     }
     const text = policy && update.isStatus ? await usageStatus(() => codexUsage(hookFreshMs), policy) : update.text;
-    return print({ continue: false, systemMessage: withAnsi(text) });
+    return print({ continue: false, systemMessage: withAnsi(withoutSlash(text)) });
   }
   if (!policy) return;
   let verdict: Verdict;
   try {
     verdict = assess(await codexUsage(hookFreshMs), policy);
   } catch (error) {
-    verdict = { stop: error instanceof GuardError ? `Jauge : ${error.message}` : unavailable(error, policy) };
+    verdict = { stop: error instanceof GuardError ? `Jauge : ${error.message}` : withoutSlash(unavailable(error, policy)) };
   }
   const { stop, warning, notice } = verdict;
   if (stop && event === "SubagentStart") {

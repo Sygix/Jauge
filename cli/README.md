@@ -87,8 +87,8 @@ Start your client as usual, then type in the session:
 | Turn them off | `/jauge off` | `jauge off` |
 | Turn them on again, with the same values | `/jauge on` | `jauge on` |
 
-- **Write it as you say it:** `/jauge 5 heures 90 %`, `/jauge 90 % sur 5 heures et 80 % sur la semaine` and `/jauge cinq heures quatre-vingt-dix pour cent` also work, and so does `week`. The short form `/jauge 90 80` means 5-hour, then weekly. The reply always spells out both thresholds; anything Jauge does not understand changes nothing.
-- **Ask your agent** (Claude Code and OpenCode): "stop at 80 % of the 5-hour limit" or "how much have I used?". The agent can set or lower a threshold and, once one is set, read usage. It cannot raise one or turn Jauge off: only you can, with the command.
+- **Write it as you say it:** `/jauge 5 heures 90 %`, `/jauge 90 % sur 5 heures et 80 % sur la semaine` and `/jauge cinq heures quatre-vingt-dix pour cent` also work, and so does `week`. In digits, the short form `/jauge 90 80` means 5-hour, then weekly. The reply always spells out both thresholds; anything Jauge does not understand changes nothing.
+- **Ask your agent** (Claude Code and OpenCode): "stop at 80 % of the 5-hour limit" or "how much have I used?". The agent can set or lower a threshold and, once one is set, read usage. It cannot raise one or turn Jauge off: only you can, with the command. This prevents mistakes; it is not a sandbox against an agent that runs shell commands to get around it.
 - **Status:** one line per limit, with a green, orange or red mark for usage below, near or at the threshold. In OpenCode, only the mark is colored.
 
   ```text
@@ -103,7 +103,7 @@ Start your client as usual, then type in the session:
 
 ### Codex CLI: no leading slash
 
-Codex rejects slash commands it does not know before plugins see them, so type `jauge 5h 90 semaine 80` as a plain message. A space followed by `/jauge 5h 90 semaine 80` also works. Jauge catches the message, and no model call is made.
+Codex rejects slash commands it does not know before plugins see them, so type `jauge 5h 90 semaine 80` as a plain message. A space followed by `/jauge 5h 90 semaine 80` also works. Jauge catches the message, and no model call is made. Without a slash, start with a number, `5h`, `semaine`, `status`, `on` or `off`: other sentences go to the model.
 
 You should see "Jauge active". If the model answers instead, the hooks are not approved: open `/hooks`.
 
@@ -184,7 +184,7 @@ Then follow **Install** or **Update** for that client. In a partial state, do on
 | Codex CLI | `codex login` if not signed in with ChatGPT. Restart `codex`, approve "Jauge : contrôle des quotas" in `/hooks`, then type `jauge 5h 80 semaine 40` without a slash |
 | OpenCode | `/reload`. With a ChatGPT sign-in, `jauge codex-login` in another terminal, then `/jauge setup confirm`. Then `/jauge 5h 80 semaine 40` |
 
-Present the values as an example: the user chooses them. Also say whether the agent can change thresholds in their client: yes in Claude Code and OpenCode, within the limits above; no in Codex CLI.
+Present the values as an example: the user chooses them. Also say whether the agent can change thresholds in their client: yes in Claude Code and OpenCode, within the limits you just stated; no in Codex CLI.
 
 ### 3. Update
 

@@ -27,10 +27,15 @@ export default Plugin.define({
     async function policyFor(sessionID: string): Promise<Policy | null> {
       return (await savedFor(sessionID)).policy;
     }
+    async function ownerOf(sessionID: string): Promise<string> {
+      if (await ctx.storage.get(`session:${sessionID}`)) return sessionID;
+      const { parentID } = await ctx.session.get({ sessionID });
+      return parentID ? ownerOf(parentID) : sessionID;
+    }
     async function apply(sessionID: string, current: Policy | null, update: Update): Promise<string> {
       const { policy, last, text, isStatus } = update;
       if (policy !== current) {
-        await ctx.storage.set(`session:${sessionID}`, { policy: policy && { ...policy }, ...(last ? { last: { ...last } } : {}) });
+        await ctx.storage.set(`session:${await ownerOf(sessionID)}`, { policy: policy && { ...policy }, ...(last ? { last: { ...last } } : {}) });
       }
       if (!policy) return text;
       const { model } = await ctx.session.get({ sessionID });

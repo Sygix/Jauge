@@ -8,7 +8,7 @@ type Token = keyof Thresholds | number;
 
 const actions: Record<string, "status" | "on" | "off"> = {
   "": "status", status: "status", statut: "status", etat: "status",
-  on: "on", active: "on", activer: "on", reactive: "on", reactiver: "on",
+  on: "on", activer: "on", reactive: "on", reactiver: "on",
   off: "off", desactive: "off", desactiver: "off",
 };
 const fillers = new Set(["a", "la", "le", "les", "de", "des", "du", "sur", "par", "pour", "et", "limite", "limites", "seuil", "seuils"]);
@@ -25,13 +25,16 @@ function inWords(value: number): string {
   return `${tens[ten]}${rest ? link + units[rest] : ""}`;
 }
 
-const numbers = new Map(Array.from({ length: 100 }, (_, index) => [inWords(index + 1), index + 1]));
+const numbers = new Map(Array.from({ length: 100 }, (_, index) => index + 1).flatMap(value => {
+  const words = inWords(value);
+  const joined = words.replace(" et ", " ");
+  return [words, joined, joined.replace(/ (un|onze)$/, " et $1")].map((spelling): [string, number] => [spelling, value]);
+}));
 
 function normalize(text: string): string {
   return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
-    .replace(/[.!?]+$/, "")
-    .replace(/%|\bpour ?cents?\b/g, " ")
-    .replace(/(?<!\d)[,;:]|[,;:](?!\d)|[-=·]/g, " ")
+    .replace(/%|\bpour[\s-]*(?:cents?|100)\b/g, " ")
+    .replace(/(?<!\d)[.,;:!?]|[.,;:!?](?!\d)|(?<=[a-z])-(?=[a-z\d])|=/g, " ")
     .replace(/\b(?:5|cinq)\s*(?:heures?|hours?|h)(?![a-z])/g, " fiveHour ")
     .replace(/\b(?:semaine|hebdo(?:madaire)?|week(?:ly)?)\b/g, " week ")
     .replace(/\bvingts\b/g, "vingt")
@@ -43,7 +46,7 @@ function tokenize(text: string): Token[] | undefined {
   const tokens: Token[] = [];
   for (let index = 0; index < words.length;) {
     const word = words[index]!;
-    const length = [4, 3, 2, 1].find(size => numbers.has(words.slice(index, index + size).join(" ")));
+    const length = [5, 4, 3, 2, 1].find(size => numbers.has(words.slice(index, index + size).join(" ")));
     if (word === "fiveHour" || word === "week") tokens.push(word);
     else if (/^\d+$/.test(word)) tokens.push(Number(word));
     else if (length) {
@@ -66,7 +69,7 @@ export function parseCommand(args: string): Command | undefined {
   if (values.some(value => value < 1 || value > 100)) return undefined;
   if (values.length === tokens.length) {
     const [fiveHour, week] = values;
-    return values.length > 2 ? undefined
+    return values.length > 2 || values.length === 2 && /[a-z]/.test(text) ? undefined
       : { action: "set", thresholds: { fiveHour, ...(week === undefined ? {} : { week }) } };
   }
   const thresholds: Thresholds = {};
@@ -77,4 +80,10 @@ export function parseCommand(args: string): Command | undefined {
     thresholds[name] = value;
   }
   return { action: "set", thresholds };
+}
+
+export function isAddressed(args: string): boolean {
+  const command = parseCommand(args);
+  return /^\s*\d/.test(args) || command !== undefined
+    && (command.action !== "set" || /fiveHour|week/.test(normalize(args)));
 }
