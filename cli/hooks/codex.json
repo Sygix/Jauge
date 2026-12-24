@@ -64,6 +64,52 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v bun >/dev/null || exit 0; exec bun --no-env-file --config=/dev/null \"$PLUGIN_ROOT/jauge.ts\" hook",
+            "async": true,
+            "timeout": 691200
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v bun >/dev/null || exit 0; exec bun --no-env-file --config=/dev/null \"$PLUGIN_ROOT/jauge.ts\" hook",
+            "async": true,
+            "timeout": 691200
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v bun >/dev/null || exit 0; exec bun --no-env-file --config=/dev/null \"$PLUGIN_ROOT/jauge.ts\" hook",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v bun >/dev/null || exit 0; exec bun --no-env-file --config=/dev/null \"$PLUGIN_ROOT/jauge.ts\" hook",
+            "timeout": 3
+          }
+        ]
+      }
     ]
   }
 }

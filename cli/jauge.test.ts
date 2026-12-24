@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, setSystemTime, spyOn, test } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activeStatus, dateLocale, localDateTime, resetLabel, splitRow, usageTable, withAnsi, withDots } from "./display.ts";
 import { parseCommand } from "./command.ts";
+import openCodePlugin from "./index.ts";
+import * as limits from "./limits.ts";
 import { GuardError, localDateLocale, unavailable, usageStatus, withRecentFallback } from "./limits.ts";
 import { agentPolicy, commandPolicy, promptCommand } from "./policy.ts";
 import { hasWorkLeft, Resume, unconfirmed } from "./resume.ts";
@@ -148,7 +150,7 @@ test("resumption waits for both windows and re-arms when the same task hits a la
     account: "same-account", policy, model: "test",
   });
   const resume = new Resume();
-  assert.match(resume.command("resumeOn", policy), /armée/);
+  assert.match(resume.command("resumeOn", policy), /active pour cette session/);
   resume.admit(resume.admissionKey);
   let reading = quota(80, 40);
   assert.equal(resume.hold(reading, assess(reading.usage, policy)), true);
@@ -226,8 +228,80 @@ test("a change of account cancels a paused task", async () => {
     async () => ({ ...check, account: "different", usage: { fiveHour: 0, week: 0 } }),
     async () => { throw new Error("should not submit"); }, text => { notice = text; });
   await tick!();
-  assert.equal(resume.phase, "off");
+  assert.equal(resume.phase, "armed");
+  assert.equal(resume.pause, undefined);
   assert.match(notice, /compte ou le modèle a changé/);
+  resume.admit(resume.admissionKey);
+  assert.equal(resume.hold({ ...check, account: "different" }, assess(check.usage, policy)), true);
+});
+
+test("a terminal delivery failure ends only the paused task", async () => {
+  const resume = new Resume();
+  const check = { usage: { fiveHour: 81, week: 10 }, account: "original", policy, model: "test" };
+  resume.command("resumeOn", policy);
+  resume.admit(resume.admissionKey);
+  resume.hold(check, assess(check.usage, policy));
+  let tick: (() => Promise<void>) | undefined;
+  resume.watch((_, callback) => { tick = callback; return () => {}; },
+    async () => ({ ...check, usage: { fiveHour: 0, week: 0 } }), async () => "cancel", () => {});
+  await tick!();
+  assert.equal(resume.phase, "armed");
+  assert.equal(resume.pause, undefined);
+});
+
+test("OpenCode keeps monitoring after an idle turn and pauses both nested workers independently", async () => {
+  const model = { providerID: "claude-agent", id: "claude-sonnet" };
+  const parents: Record<string, string> = { child: "root", grandchild: "child", sibling: "root" };
+  const usage = spyOn(limits, "claudeUsage").mockResolvedValue({ fiveHour: 1, week: 2 });
+  const account = spyOn(limits, "claudeAccountAt").mockResolvedValue("same-account");
+  type Hook = (event: unknown) => Promise<void>;
+  const hooks = new Map<string, Hook>();
+  const messages: { sessionID: string; text: string }[] = [];
+  let command!: (event: { sessionID: string; prompt: { text: string } }) => Promise<void>;
+  const ctx = {
+    command: {
+      transform: async (register: (editor: { add(value: { execute: typeof command }): void }) => void) =>
+        register({ add: value => { command = value.execute; } }),
+    },
+    tool: { transform: async () => {}, hook: async () => {} },
+    storage: { get: async (key: string) => key === "session:root" ? { policy } : undefined },
+    event: { async *subscribe() {} },
+    provider: { get: async () => ({ data: { settings: {} } }) },
+    model: { list: async () => ({ data: [] }) },
+    session: {
+      get: async ({ sessionID }: { sessionID: string }) => ({ model, parentID: parents[sessionID] }),
+      context: async () => [],
+      synthetic: async (message: typeof messages[number]) => { messages.push(message); },
+      hook: async (name: string, handler: Hook, filter?: { providerID: string }) => {
+        if (!filter || filter.providerID === model.providerID) hooks.set(name, handler);
+      },
+    },
+  };
+  const dispose = await openCodePlugin.setup(ctx as unknown as Parameters<typeof openCodePlugin.setup>[0]);
+  const request = (sessionID: string) => hooks.get("context")!({ sessionID, model, messages: [] });
+  const run = (text: string) => command({ sessionID: "root", prompt: { text } });
+  try {
+    await run("reprise on");
+    await request("root");
+    await hooks.get("experimental.idle")!({ sessionID: "root", background: [] });
+    await run("status");
+    assert.match(messages.at(-1)!.text, /active pour cette session/);
+
+    usage.mockResolvedValue({ fiveHour: 80, week: 2 });
+    for (const id of ["grandchild", "sibling"]) await assert.rejects(request(id), /travail en pause/);
+    await run("status");
+    assert.match(messages.at(-1)!.text, /Sous-session grandchild · Reprise automatique en attente/);
+    assert.match(messages.at(-1)!.text, /Sous-session sibling · Reprise automatique en attente/);
+    assert.doesNotMatch(messages.at(-1)!.text, /Sous-session child ·/);
+    await run("reprise off");
+    await run("status");
+    assert.match(messages.at(-1)!.text, /Reprise automatique désactivée/);
+    assert.doesNotMatch(messages.at(-1)!.text, /en attente/);
+  } finally {
+    if (typeof dispose === "function") dispose();
+    usage.mockRestore();
+    account.mockRestore();
+  }
 });
 
 test("a deferred submission keeps its pause and a 1% threshold can resume at zero", async () => {
@@ -340,4 +414,107 @@ test("the Codex hook keeps thresholds saved by an earlier version", async () => 
   assert.equal((await Bun.file(file).json()).policy, null);
   await send("jauge on");
   assert.deepEqual((await Bun.file(file).json()).policy, policy);
+});
+
+test("Codex scopes recovery to each worker and reconciles an ambiguous queue start", async () => {
+  const executable = join(directory, "codex");
+  const mockHost = join(directory, "codex.ts");
+  const clock = join(directory, "clock.ts");
+  const submitted = join(directory, "submitted");
+  const activityLog = join(directory, "queue-activity");
+  const hookScript = join(import.meta.dir, "jauge.ts");
+  await Bun.write(executable, `#!/bin/sh\nexec "${process.execPath}" --no-env-file --config=/dev/null "${mockHost}" "$@"\n`);
+  await chmod(executable, 0o700);
+  await Bun.write(mockHost, `
+    import { appendFile } from "node:fs/promises";
+    import { createInterface } from "node:readline";
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method, params } = JSON.parse(line);
+      if (!id) continue;
+      const replies = {
+        initialize: {},
+        "thread/read": { thread: { id: params.threadId, sessionId: "root",
+          parentThreadId: { child: "root", grandchild: "child" }[params.threadId] ?? null,
+          modelProvider: "openai", canAcceptDirectInput: params.threadId !== "grandchild", status: { type: "idle" } } },
+        "thread/queue/list": { data: [] },
+        "account/read": { account: { type: "chatgpt", email: "fixture@example.test" }, workspaceRouting: { chatgptAccountId: "workspace" } },
+        "account/rateLimits/read": { rateLimits: { limitId: "codex",
+          primary: { windowDurationMins: 300, usedPercent: Number(process.env.USED) },
+          secondary: { windowDurationMins: 10080, usedPercent: 0 } } },
+        "thread/queue/add": { queuedSubmission: { id: "queued" } },
+        "thread/queue/start": { turn: { id: "new-turn" } },
+      };
+      if (method === "thread/queue/add") {
+        await appendFile(${JSON.stringify(activityLog)}, "add\\n");
+        await Bun.write(${JSON.stringify(submitted)}, JSON.stringify(params));
+        if (process.env.LOST_REPLY === "add") {
+          const prompt = params.input[0].text;
+          const hook = Bun.spawn([process.execPath, "--no-env-file", "--config=/dev/null", ${JSON.stringify(hookScript)}, "hook"], {
+            stdin: new Blob([JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: params.threadId, prompt })]),
+            stdout: "pipe",
+          });
+          const reply = await new Response(hook.stdout).json();
+          if (await hook.exited !== 0 || reply.decision === "block") throw Error("The wake did not admit its continuation.");
+          await appendFile(${JSON.stringify(activityLog)}, "wake\\n");
+          process.exit(0);
+        }
+      }
+      if (method === "thread/queue/start") {
+        await appendFile(${JSON.stringify(activityLog)}, "start\\n");
+        if (process.env.LOST_REPLY === "start") process.exit(0);
+      }
+      console.log(JSON.stringify({ id, result: replies[method] }));
+    }
+  `);
+  await Bun.write(clock, `
+    const timer = globalThis.setTimeout;
+    globalThis.setTimeout = (callback, delay, ...args) => timer(callback, delay >= 60000 ? 1 : delay, ...args);
+  `);
+  const send = async (event: Record<string, unknown>, used = 0, lostReply = "") => {
+    const child = Bun.spawn([process.execPath, "--no-env-file", "--config=/dev/null", "--preload", clock, hookScript, "hook"], {
+      stdin: new Blob([JSON.stringify({ session_id: "root", ...event })]),
+      stdout: "pipe", stderr: "pipe",
+      env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, PLUGIN_DATA: directory, USED: String(used),
+        CODEX_HOME: join(directory, String(used)), LOST_REPLY: lostReply },
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+    ]);
+    assert.equal(code, 0, stderr);
+    return stdout ? JSON.parse(stdout) : undefined;
+  };
+  await Bun.write(join(directory, "root.json"), JSON.stringify({ policy }));
+  const prompt = (text: string, session_id = "root") => send({ hook_event_name: "UserPromptSubmit", prompt: text, session_id });
+  assert.match((await prompt("jauge reprise on")).systemMessage, /active pour cette session/);
+
+  const worker = { session_id: "child", agent_id: "child", turn_id: "child-turn" };
+  assert.equal((await send({ ...worker, hook_event_name: "PreToolUse" }, 80)).decision, "block");
+  await send({ ...worker, hook_event_name: "SubagentStop", last_assistant_message: "Tâche terminée sans cet outil." });
+  assert.equal(await Bun.file(submitted).exists(), false);
+  worker.turn_id = "child-next-turn";
+  await send({ ...worker, hook_event_name: "PreToolUse" }, 80);
+  await prompt("Un nouveau message dans la session principale.");
+  await send({ ...worker, hook_event_name: "SubagentStop", last_assistant_message: "Travail inachevé.\n[JAUGE: TRAVAIL RESTANT]" });
+  let queued = await Bun.file(submitted).json();
+  assert.equal(queued.threadId, "child");
+  assert.match(queued.input[0].text, /historique de la session/);
+  assert.equal((await prompt(queued.input[0].text, "child")).decision, undefined);
+  assert.equal((await prompt(queued.input[0].text, "child")).decision, "block");
+
+  const nested = { session_id: "grandchild", agent_id: "grandchild", turn_id: "nested-turn" };
+  await send({ ...nested, hook_event_name: "PreToolUse" }, 80);
+  const stop = { hook_event_name: "SubagentStop", last_assistant_message: "[JAUGE: TRAVAIL RESTANT]" };
+  await send({ ...nested, ...stop }, 0, "start");
+  queued = await Bun.file(submitted).json();
+  assert.equal(queued.threadId, "child");
+  assert.match(queued.input[0].text, /sous-agent grandchild/);
+  assert.equal(await Bun.file(activityLog).text(), "add\nstart\nadd\nstart\n");
+
+  worker.turn_id = "child-wake-turn";
+  await send({ ...worker, hook_event_name: "PreToolUse" }, 80);
+  await send({ ...worker, ...stop }, 0, "add");
+  assert.equal(await Bun.file(activityLog).text(), "add\nstart\nadd\nstart\nadd\nwake\n");
+
+  await prompt("jauge reprise off");
+  assert.equal((await prompt(queued.input[0].text, "child")).decision, "block");
 });

@@ -103,17 +103,18 @@ Start your client as usual, then type in the session:
 
 ### Resume after a quota reset
 
-In Claude Code and OpenCode, enter `/jauge reprise on` before starting a task in a session with active thresholds. If Jauge pauses that task, it can start a new turn in the same session when a fresh reading confirms that all relevant quotas are below the warning margin. During an early warning, Jauge only schedules a continuation if the agent indicates there is still work to do. If both the 5-hour and weekly counters are too high, the reset of just one is not enough. Reset times are estimates for scheduling the check; Jauge waits for a successful quota read. If no reset time is available, it checks periodically.
+Enter `/jauge reprise on` (`jauge reprise on` in Codex CLI) in the main session with active thresholds. It stays enabled for later tasks in that session. Jauge tracks work paused by quotas in the main conversation and in its agents and subagents. When the CLI can address a paused agent directly, Jauge continues in its existing conversation. If Claude Code or Codex cannot address the paused subagent, Jauge asks an owning conversation to pick up that subagent’s remaining work.
 
-- If you send a message during the pause, Jauge checks immediately. A blocked message is not queued. An accepted message takes the place of the automatic continuation.
-- Resuming keeps the existing thresholds. If the task hits a threshold again, Jauge pauses it again. It does not resume a completed task or one you interrupted.
-- `/jauge status` shows the pause, the time remaining until each reported reset, and the corresponding date and time on your computer. When the agent reads the status, it also gets the exact UTC timestamp. `/jauge reprise off` cancels automatic resumption while keeping the thresholds active.
-- Jauge only resumes automatically when it can verify the account. OpenCode with ChatGPT requires a Codex version that reports the selected workspace.
-- Leave the Claude Code session or the OpenCode server running. Closing it or reloading the plugin cancels the pending automatic continuation. Codex CLI supports checking and continuing manually after a reset.
+Jauge waits for a fresh reading that puts all relevant quotas below the warning margin. If both the 5-hour and weekly counters are too high, the reset of just one is not enough. An early warning only schedules a continuation if the agent indicates there is still work to do. If no reset time is available, Jauge checks periodically.
+
+- If you send a message to a paused conversation, Jauge checks immediately. A blocked message is not queued. An accepted message supersedes the pending automatic continuation. An interrupted task is not automatically restarted.
+- `/jauge status` (`jauge status` in Codex) shows whether resumption is active and the quota reset times. In Claude Code and OpenCode it also lists waits for paused subagents. Agent-readable quota reports include the exact UTC reset timestamp.
+- `/jauge reprise off` (`jauge reprise off` in Codex) cancels pending automatic continuations and keeps the thresholds active.
+- Leave the Claude Code session or OpenCode server running. Closing it or reloading the plugin cancels pending continuations. Codex CLI needs a live session on the local Codex daemon with queue support. Codex and OpenCode with ChatGPT require a Codex version that reports the selected workspace.
 
 ### Codex CLI: no leading slash
 
-Codex rejects slash commands it does not know before plugins see them, so type `jauge 5h 90 semaine 80` as a plain message. A space followed by `/jauge 5h 90 semaine 80` also works. Jauge catches the message, and no model call is made. Without a slash, start with a number, `5h`, `semaine`, `status`, `on` or `off`: other sentences go to the model.
+Codex rejects slash commands it does not know before plugins see them, so type `jauge 5h 90 semaine 80` as a plain message. A space followed by `/jauge 5h 90 semaine 80` also works. Jauge catches the message, and no model call is made. Without a slash, start with a number, `5h`, `semaine`, `status`, `on`, `off` or `reprise`: other sentences go to the model.
 
 You should see "Jauge active". If the model answers instead, the hooks are not approved: open `/hooks`.
 
@@ -196,7 +197,7 @@ Then follow **Install** or **Update** for that client. In a partial state, do on
 
 Present the values as an example: the user chooses them. Also say whether the agent can change thresholds in their client: yes in Claude Code and OpenCode, within the limits you just stated; no in Codex CLI.
 
-For Codex CLI, explicitly say in the final report: **Jauge does not automatically resume a Codex CLI session when its quota resets. Send another message to continue; Jauge checks the quotas again before letting it through.** The Codex desktop app's scheduled tasks and external schedulers such as cron are separate from this integration. Do not schedule anything as part of installing Jauge.
+For Codex CLI, explain that automatic resumption requires a live session on the local Codex daemon with queue support. In other sessions, send another message after the reset; Jauge checks the quotas before admitting it. Do not start the daemon or enable resumption as part of installing Jauge.
 
 ### 3. Update
 
@@ -241,7 +242,7 @@ You cannot check that the user approved the Codex hooks.
 ### Codex CLI limits
 
 - The agent can read usage, reset times and active thresholds with the read-only status command Jauge provides when a threshold is active. Only you can change thresholds, with `jauge` commands.
-- Jauge does not automatically start a new turn in Codex CLI after a quota reset. Send the next message yourself; while paused, Jauge requests a fresh reading before admitting it. Codex's [`queue --resume`](https://learn.chatgpt.com/docs/developer-commands?surface=cli#cli-codex-queue) can submit a message through a running daemon or remote server, but Jauge does not schedule or call it.
+- Automatic resumption is available for live sessions on the local Codex daemon with queue support and a verifiable ChatGPT workspace. The agent must report that work remains: a blocked tool call alone does not mean the task is unfinished. Jauge does not start the daemon or reopen an unloaded session. If the hook cannot address a subagent directly, the nearest addressable parent receives the continuation. Outside a supported session, send another message after the reset; Jauge checks the quotas before admitting it.
 - No threshold applies until you approve the Jauge hooks in `/hooks`, and again after each update.
 - No threshold applies if Bun is not on the `PATH`. Codex shows a message in that case.
 - A turn that is already running cannot be cut: its next supported tools are blocked, but the model may still answer.

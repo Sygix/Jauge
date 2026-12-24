@@ -12,6 +12,7 @@ import { assess, signOff } from "./usage.ts";
 import type { Usage, Verdict } from "./usage.ts";
 
 interface ResumeSession {
+  ownerID: string;
   resume: Resume;
   warning?: { check: QuotaCheck; verdict: Verdict };
   automaticMessage?: string;
@@ -21,6 +22,7 @@ export default Plugin.define({
   id: "sygix.jauge",
   async setup(ctx) {
     const resumes = new Map<string, ResumeSession>();
+    const launchedBy = new Map<string, string>();
     const resumeMetadata = "sygix.jauge.resume";
     const admissionMetadata = "sygix.jauge.admission";
     const controller = new AbortController();
@@ -30,9 +32,41 @@ export default Plugin.define({
       return () => clearTimeout(timer);
     };
 
-    function clearResume(sessionID: string) {
-      resumes.get(sessionID)?.resume.clear();
-      resumes.delete(sessionID);
+    function resetResume(sessionID: string, disable = false, includeChildren = false) {
+      for (const [id, state] of resumes) {
+        if (id !== sessionID && !(includeChildren && state.ownerID === sessionID)) continue;
+        if (disable || id !== sessionID) {
+          state.resume.clear();
+          resumes.delete(id);
+        } else {
+          state.resume.finish();
+          state.automaticMessage = undefined;
+          state.warning = undefined;
+        }
+      }
+    }
+
+    async function resumeOwner(sessionID: string): Promise<string> {
+      const state = resumes.get(sessionID);
+      if (state) return state.ownerID;
+      const { parentID } = await ctx.session.get({ sessionID });
+      const parent = parentID ?? launchedBy.get(sessionID);
+      return parent ? resumeOwner(parent) : sessionID;
+    }
+
+    async function resumeFor(sessionID: string, policy: Policy): Promise<ResumeSession | undefined> {
+      const existing = resumes.get(sessionID);
+      if (existing || !resumes.size) return existing;
+      const ownerID = await resumeOwner(sessionID);
+      const owner = resumes.get(ownerID);
+      if (!owner || owner.resume.phase === "off") return;
+      const current = resumes.get(sessionID);
+      if (current) return current;
+      const resume = new Resume();
+      resume.command("resumeOn", policy);
+      const state = { ownerID, resume };
+      resumes.set(sessionID, state);
+      return state;
     }
 
     function acceptPrompt(sessionID: string, metadata?: Record<string, unknown>) {
@@ -75,18 +109,24 @@ export default Plugin.define({
     async function apply(sessionID: string, current: Policy | null, update: Update, includeUTC = false): Promise<string> {
       const { policy, last, text, isStatus } = update;
       if (policy !== current) {
-        await ctx.storage.set(`session:${await ownerOf(sessionID)}`, { policy: policy && { ...policy }, ...(last ? { last: { ...last } } : {}) });
-        if (!policy) clearResume(sessionID);
+        const ownerID = await ownerOf(sessionID);
+        await ctx.storage.set(`session:${ownerID}`, { policy: policy && { ...policy }, ...(last ? { last: { ...last } } : {}) });
+        if (!policy) resetResume(ownerID, true, true);
       }
       if (!policy) return text;
       const { model } = await ctx.session.get({ sessionID });
       if (isStatus) {
-        const resume = resumes.get(sessionID)?.resume;
+        const state = resumes.get(sessionID);
+        const resume = state?.resume;
         const provider = model?.providerID ?? resume?.pause?.provider;
         const modelID = model?.id ?? resume?.pause?.model;
         const status = provider && modelID && providerIds.some(id => id === provider)
           ? await usageStatus(() => readUsage(provider, modelID), policy, includeUTC) : text;
-        return withDots(`${status}\n${resume?.status({ locale: localDateLocale, includeUTC }) ?? "Reprise automatique désactivée."}`);
+        const dates = { locale: localDateLocale, includeUTC };
+        const children = [...resumes].filter(([id, child]) => id !== sessionID && child.ownerID === sessionID && child.resume.pause);
+        const recovery = [resume?.status(dates) ?? "Reprise automatique désactivée.",
+          ...children.map(([id, child]) => `Sous-session ${id} · ${child.resume.status(dates)}`)];
+        return withDots(`${status}\n${recovery.join("\n")}`);
       }
       if (model?.providerID !== "openai") return text;
       const key = await openAiSetupKey().catch(() => undefined);
@@ -119,14 +159,14 @@ export default Plugin.define({
           const saved = await savedFor(sessionID);
           const action = parseCommand(args)?.action;
           if (action === "resumeOn" || action === "resumeOff") {
-            const session = await ctx.session.get({ sessionID });
+            const ownerID = await resumeOwner(sessionID);
             if (action === "resumeOff") {
-              clearResume(sessionID);
+              resetResume(ownerID, true, true);
               text = "Jauge : reprise automatique désactivée.";
-            } else if (session.parentID || session.model && !providerIds.some(id => id === session.model!.providerID)) {
-              text = "Jauge : reprise indisponible pour cette session ou ce modèle.";
+            } else if (ownerID !== sessionID) {
+              text = "Jauge : active la reprise automatique depuis la session principale.";
             } else {
-              const state = resumes.get(sessionID) ?? { resume: new Resume() };
+              const state = resumes.get(sessionID) ?? { ownerID, resume: new Resume() };
               text = state.resume.command(action, saved.policy, localDateLocale);
               if (state.resume.phase !== "off") resumes.set(sessionID, state);
             }
@@ -178,10 +218,11 @@ export default Plugin.define({
     };
 
     const inFlight = new Map<string, Promise<Usage>>();
-    async function check({ providerID, id }: { providerID: string; id: string }, policy: Policy, sessionID?: string): Promise<Verdict> {
+    async function check({ providerID, id }: { providerID: string; id: string }, policy: Policy, sessionID?: string, signOffWarning = false): Promise<Verdict> {
       const state = sessionID ? resumes.get(sessionID) : undefined;
       const resume = state?.resume;
       const identify = resume?.phase === "running" && !resume.pause;
+      const admission = resume?.admissionKey;
       const key = `${providerID}/${id}/${identify}`;
       let reading = inFlight.get(key);
       if (!reading) {
@@ -191,11 +232,11 @@ export default Plugin.define({
       try {
         const usage = await reading;
         const verdict = assess(usage, policy, id);
-        if (identify && sessionID && state && resume?.phase === "running" && !resume.pause && usage.accountTag &&
+        if (identify && sessionID && state && resume?.phase === "running" && resume.admissionKey === admission && !resume.pause && usage.accountTag &&
             usage.staleSeconds === undefined && verdict.blockers && !verdict.isMissing) {
           const snapshot = { usage, policy, model: id, provider: providerID, account: usage.accountTag };
           if (verdict.stop && resume.hold(snapshot, verdict)) watch(sessionID, resume);
-          else if (verdict.warning) state.warning = { check: snapshot, verdict };
+          else if (signOffWarning && verdict.warning) state.warning = { check: snapshot, verdict };
         }
         return verdict;
       } catch (error) {
@@ -217,6 +258,11 @@ export default Plugin.define({
     function watch(sessionID: string, resume: Resume) {
       const notify = (text: string) => {
         void ctx.session.synthetic({ sessionID, text, description: text, resume: false }).catch(() => {});
+        const ownerID = resumes.get(sessionID)?.ownerID;
+        if (ownerID && ownerID !== sessionID) {
+          const message = `Sous-session ${sessionID} · ${text}`;
+          void ctx.session.synthetic({ sessionID: ownerID, text: message, description: message, resume: false }).catch(() => {});
+        }
       };
       notify(resume.status({ locale: localDateLocale }));
       resume.watch(schedule, () => readForResume(sessionID, resume, true), async () => {
@@ -259,20 +305,22 @@ export default Plugin.define({
       event.metadata = { ...event.metadata, [admissionMetadata]: key };
     });
 
-    await ctx.session.hook("experimental.idle", async ({ sessionID }) => {
+    await ctx.session.hook("experimental.idle", async ({ sessionID, background }) => {
       const state = resumes.get(sessionID);
       if (!state || state.resume.phase !== "running" || state.resume.pause) return;
       const { resume, warning: candidate } = state;
-      state.warning = undefined;
       if (candidate) {
+        const admission = resume.admissionKey;
         const last = (await ctx.session.context({ sessionID })).findLast(message => message.type === "assistant");
+        if (resume.admissionKey !== admission || resume.pause) return;
         const text = last?.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
+        state.warning = undefined;
         if (text && hasWorkLeft(text) && resume.hold(candidate.check, candidate.verdict)) {
           watch(sessionID, resume);
           return;
         }
       }
-      clearResume(sessionID);
+      if (!background.some(work => work.sessionID === sessionID)) resume.finish();
     });
 
     void (async () => {
@@ -285,10 +333,13 @@ export default Plugin.define({
           if (event.data.item.type === "user") acceptPrompt(sessionID, event.data.item.payload.metadata);
           continue;
         }
-        if (event.type !== "session.execution.failed" || !resumes.get(sessionID)?.resume.pause) clearResume(sessionID);
+        if (event.type === "session.deleted") launchedBy.delete(sessionID);
+        if (event.type === "session.execution.failed" && resumes.get(sessionID)?.resume.pause) continue;
+        const disable = event.type === "session.archived" || event.type === "session.deleted" || event.type === "session.moved";
+        resetResume(sessionID, disable, disable || event.type === "session.execution.interrupted");
       }
     })().catch(() => {
-      for (const sessionID of resumes.keys()) clearResume(sessionID);
+      for (const sessionID of resumes.keys()) resetResume(sessionID, true);
     });
 
     for (const providerID of providerIds) {
@@ -298,7 +349,8 @@ export default Plugin.define({
       }, scope);
       await ctx.session.hook("context", async event => {
         const metadata = event.messages.findLast(message => message.role === "user")?.metadata;
-        const state = resumes.get(event.sessionID);
+        const policy = await policyFor(event.sessionID);
+        const state = policy ? await resumeFor(event.sessionID, policy) : resumes.get(event.sessionID);
         if (state && metadata?.[admissionMetadata] === state.resume.admissionKey) {
           acceptPrompt(event.sessionID, metadata);
         }
@@ -306,9 +358,9 @@ export default Plugin.define({
         if (typeof marker === "string" && state?.automaticMessage !== marker) {
           throw new Error("Jauge : cette relance a été remplacée ou annulée.");
         }
-        const policy = await policyFor(event.sessionID);
         if (!policy) return;
-        const { stop, warning } = await check(event.model, policy, event.sessionID);
+        if (state?.resume.phase === "armed") state.resume.admit(state.resume.admissionKey);
+        const { stop, warning } = await check(event.model, policy, event.sessionID, true);
         if (stop) throw new Error(stop);
         if (warning) {
           const text = `${warning} ${signOff}${state?.warning ? ` ${resumeSignOff}` : ""}`;
@@ -323,7 +375,7 @@ export default Plugin.define({
       for (const name of ["compaction", "generate"] as const) {
         await ctx.session.hook(name, async event => {
           const policy = await policyFor(event.sessionID);
-          const stop = policy && (await check(event.model, policy)).stop;
+          const stop = policy && (await check(event.model, policy, name === "compaction" ? event.sessionID : undefined)).stop;
           if (stop) throw new Error(stop);
         }, scope);
       }
@@ -335,18 +387,21 @@ export default Plugin.define({
       if (!policy) return;
       const { model } = await ctx.session.get({ sessionID: event.sessionID });
       if (!model || !providerIds.some(id => id === model.providerID)) return;
-      const { stop } = await check(model, policy);
+      const { stop } = await check(model, policy, event.sessionID);
       if (stop) throw new Error(stop);
     });
     await ctx.tool.hook("execute.after", async event => {
       if (event.tool !== "opencode_session_create" || event.status !== "completed") return;
       const { sessionID } = (event.result.output ?? {}) as { sessionID?: string };
       const policy = await policyFor(event.sessionID);
-      if (sessionID && policy) await ctx.storage.set(`session:${sessionID}`, { policy: { ...policy } });
+      if (sessionID && policy) {
+        launchedBy.set(sessionID, event.sessionID);
+        await ctx.storage.set(`session:${sessionID}`, { policy: { ...policy } });
+      }
     });
     return () => {
       controller.abort();
-      for (const sessionID of resumes.keys()) clearResume(sessionID);
+      for (const sessionID of resumes.keys()) resetResume(sessionID, true);
     };
   },
 });

@@ -84,10 +84,10 @@ export function codexUsage(freshMs?: number): Promise<Usage> {
   return withRecentFallback(`codex:${process.env.CODEX_HOME ?? ""}`, readCodex, freshMs);
 }
 
-type CodexCall = (method: string, params: object) => Promise<any>;
+export type CodexCall = (method: string, params: object) => Promise<any>;
 
-async function withCodexServer<T>(use: (call: CodexCall) => Promise<T>): Promise<T> {
-  const child = spawn(codexCommand, ["app-server", "--listen", "stdio://"], {
+async function withCodexServer<T>(use: (call: CodexCall) => Promise<T>, transport = ["--listen", "stdio://"]): Promise<T> {
+  const child = spawn(codexCommand, ["app-server", ...transport], {
     cwd: tmpdir(),
     stdio: ["pipe", "pipe", "ignore"],
   });
@@ -135,33 +135,39 @@ async function withCodexServer<T>(use: (call: CodexCall) => Promise<T>): Promise
   }
 }
 
+export function withCodexDaemon<T>(use: (call: CodexCall) => Promise<T>): Promise<T> {
+  return withCodexServer(use, ["proxy"]);
+}
+
+export async function readCodexUsage(call: CodexCall): Promise<Usage> {
+  const { account, workspaceRouting } = await call("account/read", { refreshToken: false });
+  if (account?.type !== "chatgpt") {
+    throw new GuardError("Connecte Codex avec ton abonnement ChatGPT, sans clé API.");
+  }
+  if (!account.email) throw new GuardError("Codex n'indique pas l'email de ce compte ChatGPT.");
+  const snapshot = await call("account/rateLimits/read", {});
+  const main = snapshot?.rateLimitsByLimitId?.codex ?? snapshot?.rateLimits;
+  if (main?.limitId !== "codex") throw new GuardError("Quota Codex introuvable sur ce compte.");
+  const meters: ({ windowDurationMins: number; usedPercent: number; resetsAt?: number } | null | undefined)[] = [main.primary, main.secondary];
+  const fiveHour = meters.find(meter => meter?.windowDurationMins === 300);
+  const week = meters.find(meter => meter?.windowDurationMins === 10_080);
+  const workspace = workspaceRouting?.chatgptAccountId;
+  return {
+    fiveHour: fiveHour?.usedPercent,
+    week: week?.usedPercent,
+    resetsAt: {
+      fiveHour: resetTime((fiveHour?.resetsAt ?? 0) * 1000),
+      week: resetTime((week?.resetsAt ?? 0) * 1000),
+    },
+    accountTag: createHash("sha256").update(account.email.toLowerCase()).digest("hex"),
+    ...(typeof workspace === "string" && workspace ? {
+      workspaceTag: createHash("sha256").update(workspace).digest("hex"),
+    } : {}),
+  };
+}
+
 export function readCodex(): Promise<Usage> {
-  return withCodexServer(async call => {
-    const { account, workspaceRouting } = await call("account/read", { refreshToken: false });
-    if (account?.type !== "chatgpt") {
-      throw new GuardError("Connecte Codex avec ton abonnement ChatGPT, sans clé API.");
-    }
-    if (!account.email) throw new GuardError("Codex n'indique pas l'email de ce compte ChatGPT.");
-    const snapshot = await call("account/rateLimits/read", {});
-    const main = snapshot?.rateLimitsByLimitId?.codex ?? snapshot?.rateLimits;
-    if (main?.limitId !== "codex") throw new GuardError("Quota Codex introuvable sur ce compte.");
-    const meters: ({ windowDurationMins: number; usedPercent: number; resetsAt?: number } | null | undefined)[] = [main.primary, main.secondary];
-    const fiveHour = meters.find(meter => meter?.windowDurationMins === 300);
-    const week = meters.find(meter => meter?.windowDurationMins === 10_080);
-    const workspace = workspaceRouting?.chatgptAccountId;
-    return {
-      fiveHour: fiveHour?.usedPercent,
-      week: week?.usedPercent,
-      resetsAt: {
-        fiveHour: resetTime((fiveHour?.resetsAt ?? 0) * 1000),
-        week: resetTime((week?.resetsAt ?? 0) * 1000),
-      },
-      accountTag: createHash("sha256").update(account.email.toLowerCase()).digest("hex"),
-      ...(typeof workspace === "string" && workspace ? {
-        workspaceTag: createHash("sha256").update(workspace).digest("hex"),
-      } : {}),
-    };
-  });
+  return withCodexServer(readCodexUsage);
 }
 
 export async function usageStatus(read: () => Promise<Usage>, policy: Policy, includeUTC = false): Promise<string> {

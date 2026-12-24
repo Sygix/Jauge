@@ -4,7 +4,7 @@ import { assess, isKnown, modelReadings } from "./usage.ts";
 import type { Policy } from "./policy.ts";
 import type { Reading, Usage, Verdict } from "./usage.ts";
 
-export const resumeText = "Jauge : le quota est à nouveau disponible. Reprends la tâche en cours à partir de l’historique et de l’état actuel du projet, sans répéter les actions déjà effectuées.";
+export const resumeText = "Jauge : le quota est à nouveau disponible. Reprends le travail restant à partir des demandes, de l’historique de la session et de l’état actuel du projet. Tiens compte du travail des agents déjà lancés : consulte leurs résultats ou attends ceux qui travaillent encore, sans relancer les agents terminés ni répéter les actions déjà effectuées.";
 const pauseMarker = "[JAUGE: TRAVAIL RESTANT]";
 export const resumeSignOff = `S'il reste du travail que tu aurais continué sans Jauge, termine ton état des lieux par cette ligne exacte : ${pauseMarker}`;
 export const unconfirmed = "Jauge : le renouvellement des quotas n’a pas pu être vérifié. Travail toujours en pause.";
@@ -65,7 +65,7 @@ export class Resume {
   status(dates: DateDisplay = {}): string {
     if (!this.pause) {
       if (this.phase === "off") return "Reprise automatique désactivée.";
-      return this.phase === "armed" ? "Reprise automatique armée pour la prochaine demande."
+      return this.phase === "armed" ? "Reprise automatique active pour cette session."
         : "Reprise automatique active pour la tâche en cours.";
     }
     const now = Date.now();
@@ -76,6 +76,12 @@ export class Resume {
   clear(): void {
     this.phase = "off";
     this.admit(this.admission);
+  }
+
+  finish(): void {
+    if (this.phase === "off") return;
+    this.admit(this.admission);
+    this.phase = "armed";
   }
 
   admit(key: string): boolean {
@@ -124,7 +130,7 @@ export class Resume {
       const check = await read().catch(() => undefined);
       if (this.pause !== pause) return;
       if (check?.account && (check.account !== pause.account || check.model !== pause.model || check.provider !== pause.provider)) {
-        this.clear();
+        this.finish();
         notify("Jauge : reprise annulée, le compte ou le modèle a changé.");
         return;
       }
@@ -139,7 +145,7 @@ export class Resume {
           return;
         }
         if (result === "cancel" && this.manualChecks === 0) {
-          this.clear();
+          this.finish();
           notify("Jauge : reprise non envoyée. Tu peux reprendre manuellement.");
           return;
         }
