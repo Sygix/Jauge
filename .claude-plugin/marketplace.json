@@ -1,5 +1,6 @@
 {
   "name": "jauge",
+  "description": "Usage thresholds for coding sessions",
   "owner": { "name": "Sygix" },
   "plugins": [
     {

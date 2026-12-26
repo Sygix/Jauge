@@ -104,8 +104,10 @@ function statusDetails(usage: Usage, policy: Policy, dates: DateDisplay, now: nu
 
 export function activeStatus(usage: Usage, policy: Policy, dates: DateDisplay = {}): string {
   const stale = usage.staleSeconds === undefined ? ""
-    : ` · quotas illisibles, lecture d'il y a ${usage.staleSeconds} s`;
-  return [`Jauge active${stale}`, usageTable(usage, policy), ...statusDetails(usage, policy, dates, Date.now())]
+    : ` · lecture de secours d’il y a ${usage.staleSeconds} s (actualisation impossible)`;
+  const missing = readingsOf(usage, policy).some(row => !isKnown(row.used) && (row.label === "5 h" || row.label === "semaine"));
+  const title = `Jauge active${stale}${missing ? " · compteur requis manquant, travail bloqué" : ""}`;
+  return [title, usageTable(usage, policy), ...statusDetails(usage, policy, dates, Date.now())]
     .filter(Boolean).join("\n");
 }
 
@@ -113,15 +115,15 @@ export function unreadableStatus(cause: string, last: Report | undefined, policy
   const title = `Jauge active · quotas illisibles (${cause}), travail bloqué`;
   if (!last) return `${title}\nAucune lecture précédente.`;
   return [
-    title, `Dernière lecture ${describeAge(now - last.readAt)} :`, usageTable(last.usage, policy),
+    title, `Dernière lecture ${describeAge(now - last.readAt)} (non utilisée) :`, usageTable(last.usage, policy),
     ...statusDetails({ ...last.usage, readAt: last.readAt }, policy, dates, now),
   ].filter(Boolean).join("\n");
 }
 
 export function unreadableStop(cause: string, last: Report | undefined, policy: Policy, now: number): string {
-  const reading = last ? `Dernière lecture ${describeAge(now - last.readAt)}, ${inlineUsage(last.usage, policy)}.`
+  const reading = last ? `Dernière lecture ${describeAge(now - last.readAt)} (non utilisée), ${inlineUsage(last.usage, policy)}.`
     : "Aucune lecture précédente.";
-  return `Jauge : quotas illisibles (${cause}), travail bloqué. ${reading} Réessaie, ou tape /jauge off pour désactiver.`;
+  return `Jauge : quotas illisibles (${cause}), appel bloqué. ${reading} Réessaie, ou tape /jauge off pour désactiver.`;
 }
 
 export function splitRow(line: string): { text: string; tone?: Tone }[] {

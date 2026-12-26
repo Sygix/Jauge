@@ -26,7 +26,7 @@ Then set your thresholds in a session:
 
 Work stops at 80 % of the 5-hour limit or 40 % of the weekly limit, whichever comes first.
 
-Manual installation, credentials and limitations: [CLI README](cli/README.md).
+You can also [install manually](cli/README.md#manually) or download a [versioned CLI archive](cli/README.md#from-a-release). See the [CLI README](cli/README.md) for credentials and limitations.
 
 ## Android widgets
 
@@ -38,7 +38,14 @@ Sign-in, refresh and build details: [Android README](android/README.md).
 
 ## Repository
 
-Each part is self-contained: run its commands from its own directory. `v*` tags release the Android app only; the CLI part is installed from the `main` branch.
+Each part is self-contained: run its commands from its own directory. The [Releases page](https://github.com/Sygix/Jauge/releases) lists two independent version series:
+
+| Product | Git tag | Files |
+| --- | --- | --- |
+| Android | `vX.Y.Z` | Signed `Jauge-vX.Y.Z.apk` (GitHub Latest) |
+| Claude Code, Codex CLI and OpenCode | `jauge--vX.Y.Z` | `Jauge-CLI-vX.Y.Z.tar.gz` and SHA-256 checksum |
+
+See [Releasing Jauge](CONTRIBUTING.md#releasing-jauge) for the CI workflow.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to report a bug or suggest an idea, and [SECURITY.md](SECURITY.md) to report a vulnerability.
 

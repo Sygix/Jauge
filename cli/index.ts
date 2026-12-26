@@ -113,25 +113,19 @@ export default Plugin.define({
         await ctx.storage.set(`session:${ownerID}`, { policy: policy && { ...policy }, ...(last ? { last: { ...last } } : {}) });
         if (!policy) resetResume(ownerID, true, true);
       }
-      if (!policy) return text;
+      if (!policy || !isStatus && policy === current) return text;
       const { model } = await ctx.session.get({ sessionID });
-      if (isStatus) {
-        const state = resumes.get(sessionID);
-        const resume = state?.resume;
-        const provider = model?.providerID ?? resume?.pause?.provider;
-        const modelID = model?.id ?? resume?.pause?.model;
-        const status = provider && modelID && providerIds.some(id => id === provider)
-          ? await usageStatus(() => readUsage(provider, modelID), policy, includeUTC) : text;
-        const dates = { locale: localDateLocale, includeUTC };
-        const children = [...resumes].filter(([id, child]) => id !== sessionID && child.ownerID === sessionID && child.resume.pause);
-        const recovery = [resume?.status(dates) ?? "Reprise automatique désactivée.",
-          ...children.map(([id, child]) => `Sous-session ${id} · ${child.resume.status(dates)}`)];
-        return withDots(`${status}\n${recovery.join("\n")}`);
-      }
-      if (model?.providerID !== "openai") return text;
-      const key = await openAiSetupKey().catch(() => undefined);
-      return key && await ctx.storage.get(key) ? text
-        : `${text}\nLes appels OpenAI sont bloqués en attendant \`/jauge setup\`.`;
+      const resume = resumes.get(sessionID)?.resume;
+      const provider = model?.providerID ?? resume?.pause?.provider;
+      const modelID = model?.id ?? resume?.pause?.model;
+      const status = provider && modelID && providerIds.some(id => id === provider)
+        ? await usageStatus(() => readUsage(provider, modelID, policy), policy, includeUTC) : text;
+      if (!isStatus) return withDots(status);
+      const dates = { locale: localDateLocale, includeUTC };
+      const children = [...resumes].filter(([id, child]) => id !== sessionID && child.ownerID === sessionID && child.resume.pause);
+      const recovery = [resume?.status(dates) ?? "Reprise automatique désactivée.",
+        ...children.map(([id, child]) => `Sous-session ${id} · ${child.resume.status(dates)}`)];
+      return withDots(`${status}\n${recovery.join("\n")}`);
     }
 
     await ctx.command.transform(editor => editor.add({
@@ -186,14 +180,14 @@ export default Plugin.define({
     }));
     const providerIds = ["claude-agent", "openai"] as const;
     const meteredTools = new Set(["generate_image", "generate_video", "classify", "websearch"]);
-    const readUsage = async (providerId: string, modelId: string, identify = false): Promise<Usage> => {
+    const readUsage = async (providerId: string, modelId: string, policy: Policy, identify = false): Promise<Usage> => {
       if (providerId === "openai") {
         const key = await openAiSetupKey();
         const accountTag = await ctx.storage.get(key);
         if (!accountTag) {
           throw new GuardError("Lecture des quotas OpenAI non configurée. Tape /jauge setup.");
         }
-        const usage = await codexUsage();
+        const usage = await codexUsage(0, policy);
         if (usage.accountTag !== accountTag) {
           throw new GuardError("Le compte Codex a changé. Relance /jauge setup.");
         }
@@ -210,9 +204,9 @@ export default Plugin.define({
         throw new GuardError("Utilise un seul abonnement Claude, sans rotation ni passerelle.");
       }
       const configDir = typeof settings.configDir === "string" ? settings.configDir.replace(/^~(?=\/|$)/, homedir()) : undefined;
-      if (!identify) return claudeUsage(configDir);
+      if (!identify) return claudeUsage(configDir, policy);
       const before = await claudeAccountAt(configDir).catch(() => undefined);
-      const usage = await claudeUsage(configDir);
+      const usage = await claudeUsage(configDir, policy);
       const after = await claudeAccountAt(configDir).catch(() => undefined);
       return { ...usage, accountTag: before === after ? after : undefined };
     };
@@ -223,10 +217,10 @@ export default Plugin.define({
       const resume = state?.resume;
       const identify = resume?.phase === "running" && !resume.pause;
       const admission = resume?.admissionKey;
-      const key = `${providerID}/${id}/${identify}`;
+      const key = `${providerID}/${id}/${identify}/${policy.fiveHour !== undefined}/${policy.week !== undefined}`;
       let reading = inFlight.get(key);
       if (!reading) {
-        reading = readUsage(providerID, id, identify).finally(() => inFlight.delete(key));
+        reading = readUsage(providerID, id, policy, identify).finally(() => inFlight.delete(key));
         inFlight.set(key, reading);
       }
       try {
@@ -251,7 +245,7 @@ export default Plugin.define({
       const provider = session.model?.providerID ?? resume.pause?.provider;
       const model = session.model?.id ?? resume.pause?.model;
       if (!policy || !provider || !model || !providerIds.some(id => id === provider)) return;
-      const usage = await readUsage(provider, model, true);
+      const usage = await readUsage(provider, model, policy, true);
       return { usage, policy, model, provider, account: usage.accountTag };
     }
 

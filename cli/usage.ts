@@ -4,7 +4,7 @@ export interface Usage {
   fiveHour?: number;
   week?: number;
   resetsAt?: { fiveHour?: number; week?: number };
-  models?: { name?: string; percent: number; resetsAt?: number }[];
+  models?: { name?: string; percent?: number; resetsAt?: number }[];
   credits?: boolean;
   accountTag?: string;
   workspaceTag?: string;
@@ -122,7 +122,7 @@ export function assess(usage: Usage, policy: Policy, model?: string): Verdict {
   const near = blockers[0];
   if (near) return { warning: `Jauge : ${near.label} à ${near.used} %, arrêt à ${near.limit} %.`, blockers };
   return usage.staleSeconds === undefined ? {}
-    : { notice: `Jauge : quotas illisibles pour l'instant, dernière lecture il y a ${usage.staleSeconds} s utilisée.` };
+    : { notice: `Jauge : actualisation impossible, dernière lecture il y a ${usage.staleSeconds} s utilisée.` };
 }
 
 export function modelReadings(usage: Usage, policy: Policy, model?: string): Reading[] {

@@ -23,15 +23,15 @@ UI languages: English (fallback), French, German, Spanish and Italian; follows t
 - Any widget layout change: run `./gradlew testDebugUnitTest` and check `app/build/widget-previews/*-matrix.png` for clipped content
 
 ## CLI (`cli/`)
-- Quota readers and threshold decisions are shared (`usage.ts`, `command.ts`, `policy.ts`, `limits.ts`), and so is the display (`display.ts`); each client only has a thin integration: `hooks/hooks.json` and `hooks/register.ts` for Claude Code, `index.ts` for OpenCode, `hooks/codex.json` and `jauge.ts` for Codex. `jauge.ts` is also the `jauge` command
+- Quota readers and threshold decisions are shared (`quota.ts`, `usage.ts`, `command.ts`, `policy.ts`, `limits.ts`), and so is the display (`display.ts`); client integrations: `hooks/hooks.json`, `hooks/claude.ts` and `hooks/register.ts` for Claude Code, `index.ts` for OpenCode, `hooks/codex.json` and `jauge.ts` for Codex. `jauge.ts` is also the `jauge` command
 - TypeScript only, no `.js`, `.mjs` or `.cjs`. `hooks/register.ts`, `usage.ts`, `command.ts`, `policy.ts` and `display.ts` run inside Claude Code, which has neither Node nor Bun APIs: only `$`. `index.ts` and `limits.ts` run inside OpenCode: `node:` APIs only. `Bun` APIs only in `jauge.ts`
 - Always start Bun with `--no-env-file --config=/dev/null`: hooks run in the user's project, whose `bunfig.toml` could run code
 - No comments in code
 - A counter that cannot be read must block, unless a reading under five minutes old can stand in for it
-- Checks: `bun install && bun run check`, and `claude plugin validate .` from the repository root
+- Checks from `cli/`: `bun --no-env-file --config=/dev/null install --frozen-lockfile`, `bun --no-env-file --config=/dev/null run check`, `bun --no-env-file --config=/dev/null run check:claude`. Bun tests use `.spec.ts`; the Claude Code test runner owns `.test.ts`
 - The agent tool may set or lower a threshold, never raise one or turn Jauge off
 - Never read, store or log a token: sign-in belongs to the official CLIs. If Jauge ever needs its own credential, it goes in the system keyring, never in a file or in plugin storage
-- No `version` in `plugin.json` or the marketplace: Claude Code then treats every commit as an update. Anything merged to `main` reaches users
+- For CLI changes, bump the shared SemVer in `package.json` and both `plugin.json` files with `bun --no-env-file --config=/dev/null run version:set X.Y.Z`. Keep the marketplace entry unversioned. A version bump merged to `main` publishes `jauge--vX.Y.Z` via `test.yml`
 - Keep the "Instructions for agents" section of `cli/README.md` accurate, for installing and updating
 
 ## Git

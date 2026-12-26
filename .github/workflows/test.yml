@@ -12,8 +12,68 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
-    name: test
+  cli:
+    name: CLI plugins
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.5.0
+      - name: Check CLI version
+        id: version
+        working-directory: cli
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bun --no-env-file --config=/dev/null scripts/version.ts compare "$BASE" >> "$GITHUB_OUTPUT"
+      - working-directory: cli
+        run: |
+          bun --no-env-file --config=/dev/null install --frozen-lockfile
+          bun --no-env-file --config=/dev/null run check
+      - name: Test Claude Code hooks
+        working-directory: cli
+        run: |
+          npm install --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.358
+          export PATH="$RUNNER_TEMP/claude/node_modules/.bin:$PATH"
+          bun --no-env-file --config=/dev/null run check:claude
+          echo "$RUNNER_TEMP/claude/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Package and verify the marketplace and OpenCode plugin
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dist="$RUNNER_TEMP/dist"
+          name="Jauge-CLI-v$VERSION"
+          mkdir -p "$dist"
+          git archive --prefix="$name/" --format=tar.gz -o "$dist/$name.tar.gz" HEAD \
+            LICENSE .claude-plugin/marketplace.json cli \
+            ':(exclude)cli/*.spec.ts' ':(exclude)cli/hooks/*.test.ts' ':(exclude)cli/scripts' \
+            ':(exclude)cli/.gitignore' ':(exclude)cli/bun.lock' ':(exclude)cli/tsconfig.json'
+          cd "$dist"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          tar -xzf "$name.tar.gz"
+          claude plugin validate --strict "$name"
+          test -x "$name/cli/jauge.ts"
+          test -f "$name/cli/.codex-plugin/plugin.json"
+          test -f "$name/cli/hooks/codex.json"
+          ln -s "$GITHUB_WORKSPACE/cli/node_modules" "$name/cli/node_modules"
+          bun --no-env-file --config=/dev/null -e 'await import(process.argv[1])' "$dist/$name/cli/index.ts"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-release
+          path: ${{ runner.temp }}/dist/*.tar.gz*
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: Android
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -21,11 +81,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: 1.5.0
-      - run: bun install --frozen-lockfile && bun run check
-        working-directory: cli
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
@@ -41,3 +96,35 @@ jobs:
           name: widget-previews
           path: android/app/build/widget-previews/
           retention-days: 7
+
+  test:
+    name: test
+    needs: [cli, android]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.cli.result }}" = success && test "${{ needs.android.result }}" = success
+
+  publish-cli:
+    name: Publish CLI release
+    needs: [cli, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.cli.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: cli-release
+      - name: Publish verified CLI archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.cli.outputs.version }}
+        run: |
+          file="Jauge-CLI-v$VERSION.tar.gz"
+          sha256sum -c "$file.sha256"
+          gh release create "jauge--v$VERSION" "$file" "$file.sha256" \
+            --target "$GITHUB_SHA" --latest=false --title "Jauge CLI v$VERSION" \
+            --notes "Claude Code, Codex CLI and OpenCode. [Installation and updates](https://github.com/$GH_REPO/blob/$GITHUB_SHA/cli/README.md#install)." \
+            --generate-notes

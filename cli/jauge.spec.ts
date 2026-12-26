@@ -9,6 +9,7 @@ import openCodePlugin from "./index.ts";
 import * as limits from "./limits.ts";
 import { GuardError, localDateLocale, unavailable, usageStatus, withRecentFallback } from "./limits.ts";
 import { agentPolicy, commandPolicy, promptCommand } from "./policy.ts";
+import { currentWindows, readQuota } from "./quota.ts";
 import { hasWorkLeft, Resume, unconfirmed } from "./resume.ts";
 import { assess, parseClaudeUsage } from "./usage.ts";
 
@@ -264,7 +265,7 @@ test("OpenCode keeps monitoring after an idle turn and pauses both nested worker
         register({ add: value => { command = value.execute; } }),
     },
     tool: { transform: async () => {}, hook: async () => {} },
-    storage: { get: async (key: string) => key === "session:root" ? { policy } : undefined },
+    storage: { get: async (key: string) => key === "session:root" ? { policy } : undefined, set: async () => {} },
     event: { async *subscribe() {} },
     provider: { get: async () => ({ data: { settings: {} } }) },
     model: { list: async () => ({ data: [] }) },
@@ -281,6 +282,9 @@ test("OpenCode keeps monitoring after an idle turn and pauses both nested worker
   const request = (sessionID: string) => hooks.get("context")!({ sessionID, model, messages: [] });
   const run = (text: string) => command({ sessionID: "root", prompt: { text } });
   try {
+    await run("5h 80 semaine 40");
+    assert.match(messages.at(-1)!.text, /1 % · seuil 80 %/);
+    assert.equal(usage.mock.calls.length, 1);
     await run("reprise on");
     await request("root");
     await hooks.get("experimental.idle")!({ sessionID: "root", background: [] });
@@ -339,6 +343,52 @@ afterEach(async () => {
   await rm(directory, { recursive: true });
 });
 
+test("the same check retries timeouts and missing counters, never a guard refusal", async () => {
+  for (const first of [async () => { throw Object.assign(new Error("timeout"), { killed: true }); },
+    async () => ({}), async () => ({ fiveHour: 5 })]) {
+    let calls = 0;
+    const usage = await readQuota(async () => ++calls === 1 ? first() : { fiveHour: 0, week: 1 }, policy);
+    assert.equal(calls, 2);
+    assert.deepEqual(usage, { fiveHour: 0, week: 1 });
+  }
+  let calls = 0;
+  await assert.rejects(readQuota(async () => { calls++; throw new GuardError("account"); }), GuardError);
+  assert.equal(calls, 1);
+});
+
+test("a partial response preserves valid backup counters and cannot hide a new block", async () => {
+  const start = Date.now();
+  setSystemTime(start);
+  await withRecentFallback("partial", async () => ({ fiveHour: 1, week: 2 }));
+  setSystemTime(start + 90_000);
+  const partial = await withRecentFallback("partial", async () => ({ fiveHour: 81 }), 0, policy);
+  assert.equal(partial.week, 2);
+  assert.equal(partial.staleSeconds, 90);
+  assert.match(assess(partial, policy).stop!, /81 %/);
+  const other = await withRecentFallback("partial", async () => ({ fiveHour: 1, accountTag: "other" }), 0, policy);
+  assert.equal(assess(other, policy).isMissing, true);
+  setSystemTime(start + 300_000);
+  await assert.rejects(withRecentFallback("partial", async () => { throw new Error("offline"); }));
+});
+
+test("counters expire separately and the cache cannot cross a reset or clock rollback", async () => {
+  const now = Date.now();
+  setSystemTime(now);
+  const usage = { fiveHour: 3, week: 2, resetsAt: { fiveHour: now + 1000 },
+    models: [{ name: "Sonnet", percent: 5, resetsAt: now + 500 }] };
+  await withRecentFallback("reset", async () => usage);
+  const offline = async () => { throw new Error("offline"); };
+  setSystemTime(now + 500);
+  const backup = await withRecentFallback("reset", offline, 0, policy);
+  assert.equal(assess(backup, policy, "claude-sonnet").isMissing, true);
+  assert.equal(assess(backup, policy, "claude-opus").stop, undefined);
+  setSystemTime(now + 1000);
+  await assert.rejects(withRecentFallback("reset", offline, 30_000, policy));
+  assert.equal(assess(currentWindows(usage), policy).isMissing, true);
+  setSystemTime(now - 1);
+  await assert.rejects(withRecentFallback("reset", offline, 30_000, policy));
+});
+
 test("a failed read uses a recent reading, then blocks", async () => {
   const fail = async () => { throw new Error("offline"); };
   await assert.rejects(withRecentFallback("claude", fail), /offline/);
@@ -366,10 +416,10 @@ test("a block on unreadable usage shows the last reading and the thresholds", as
   setSystemTime(start + 65 * 60_000);
   const failure = await withRecentFallback("claude", fail).catch(error => error);
   assert.equal(unavailable(failure, policy),
-    "Jauge : quotas illisibles (délai dépassé), travail bloqué. Dernière lecture il y a 1 h 5 min, 5 h : 23 % (seuil 80 %), semaine : 10 % (seuil 40 %). Réessaie, ou tape /jauge off pour désactiver.");
+    "Jauge : quotas illisibles (délai dépassé), appel bloqué. Dernière lecture il y a 1 h 5 min (non utilisée), 5 h : 23 % (seuil 80 %), semaine : 10 % (seuil 40 %). Réessaie, ou tape /jauge off pour désactiver.");
   assert.equal(await usageStatus(async () => { throw failure; }, policy), [
     "Jauge active · quotas illisibles (délai dépassé), travail bloqué",
-    "Dernière lecture il y a 1 h 5 min :",
+    "Dernière lecture il y a 1 h 5 min (non utilisée) :",
     "● 5 h      ███░░░░░░░   23 % · seuil 80 %",
     "● semaine  █░░░░░░░░░   10 % · seuil 40 %",
     "Resets · 5 h : inconnu · semaine : inconnu",
@@ -405,15 +455,61 @@ test("the Codex hook keeps thresholds saved by an earlier version", async () => 
   const send = async (prompt: string) => {
     const input = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "s1", prompt });
     const child = Bun.spawn([process.execPath, "--no-env-file", "--config=/dev/null", join(import.meta.dir, "jauge.ts"), "hook"],
-      { stdin: new Blob([input]), env: { ...process.env, PLUGIN_DATA: directory } });
+      { stdin: new Blob([input]), env: { ...process.env, PATH: directory, PLUGIN_DATA: directory } });
     return JSON.parse(await new Response(child.stdout).text());
   };
   const off = await send("jauge off");
   assert.equal(off.continue, false);
   assert.match(off.systemMessage, /seuils gardés : 80 % sur 5 h et 40 % sur la semaine \(jauge on/);
   assert.equal((await Bun.file(file).json()).policy, null);
-  await send("jauge on");
+  assert.match((await send("jauge on")).systemMessage, /quotas illisibles/);
   assert.deepEqual((await Bun.file(file).json()).policy, policy);
+});
+
+test("Codex retries a cold server in the same prompt and refreshes on activation", async () => {
+  const executable = join(directory, "codex");
+  const server = join(directory, "server.ts");
+  const log = join(directory, "reads");
+  await Bun.write(executable, `#!/bin/sh\nexec "${process.execPath}" --no-env-file --config=/dev/null "${server}"\n`);
+  await chmod(executable, 0o700);
+  await Bun.write(server, `
+    import { createInterface } from "node:readline";
+    import { appendFile } from "node:fs/promises";
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method } = JSON.parse(line);
+      if (!id) continue;
+      let result = {};
+      if (method === "account/read") result = { account: { type: "chatgpt", email: "fixture@example.test" } };
+      if (method === "account/rateLimits/read") {
+        const path = ${JSON.stringify(log)};
+        const ready = await Bun.file(path).exists();
+        await appendFile(path, "read\\n");
+        if (ready) result = { rateLimits: { limitId: "codex",
+          primary: { windowDurationMins: 300, usedPercent: Number(process.env.USED) },
+          secondary: { windowDurationMins: 10080, usedPercent: 1 } } };
+      }
+      console.log(JSON.stringify({ id, result }));
+    }
+  `);
+  await Bun.write(join(directory, "session.json"), JSON.stringify({ policy }));
+  const send = async (prompt: string, used: number) => {
+    const input = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "session", prompt });
+    const child = Bun.spawn([process.execPath, "--no-env-file", "--config=/dev/null", join(import.meta.dir, "jauge.ts"), "hook"], {
+      stdin: new Blob([input]), stdout: "pipe",
+      env: { ...process.env, PATH: directory, PLUGIN_DATA: directory, USED: String(used) },
+    });
+    const reply = await new Response(child.stdout).json();
+    assert.equal(await child.exited, 0);
+    return reply;
+  };
+  const first = await send("Continue", 5);
+  assert.equal(first.decision, undefined);
+  assert.match(first.hookSpecificOutput.additionalContext, /5 % · seuil 80 %/);
+  assert.equal(await Bun.file(log).text(), "read\nread\n");
+  const activation = await send("jauge 5h 80", 85);
+  assert.match(activation.systemMessage, /85 % · seuil 80 %/);
+  assert.equal((await send("Continue", 5)).decision, "block");
+  assert.equal(await Bun.file(log).text(), "read\nread\nread\n");
 });
 
 test("Codex scopes recovery to each worker and reconciles an ambiguous queue start", async () => {
@@ -485,6 +581,7 @@ test("Codex scopes recovery to each worker and reconciles an ambiguous queue sta
   };
   await Bun.write(join(directory, "root.json"), JSON.stringify({ policy }));
   const prompt = (text: string, session_id = "root") => send({ hook_event_name: "UserPromptSubmit", prompt: text, session_id });
+  assert.match((await prompt("jauge 5h 80 semaine 40")).systemMessage, /0 % · seuil 80 %/);
   assert.match((await prompt("jauge reprise on")).systemMessage, /active pour cette session/);
 
   const worker = { session_id: "child", agent_id: "child", turn_id: "child-turn" };

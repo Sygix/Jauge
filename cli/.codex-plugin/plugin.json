@@ -1,5 +1,6 @@
 {
   "name": "jauge",
+  "version": "0.1.0",
   "description": "Usage thresholds for Codex sessions, set by typing: jauge 5h 80 semaine 40",
   "license": "AGPL-3.0-or-later",
   "repository": "https://github.com/Sygix/Jauge",

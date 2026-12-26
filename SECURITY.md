@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the latest release published on the [Releases](https://github.com/Sygix/Jauge/releases) page receives security fixes.
+The latest Android release and the latest CLI release on the [Releases](https://github.com/Sygix/Jauge/releases) page receive security fixes.
 
 ## Reporting a vulnerability
 
@@ -19,3 +19,5 @@ OAuth tokens are encrypted with an AES key held in the Android Keystore and neve
 ## Release integrity
 
 Release APKs are built and signed by GitHub Actions from signed `v*` tags. Only install APKs downloaded from the [Releases](https://github.com/Sygix/Jauge/releases) page of this repository.
+
+CLI archives are published from tested commits on `main` under `jauge--v*` tags. Use the accompanying SHA-256 checksum to check the downloaded archive for corruption.

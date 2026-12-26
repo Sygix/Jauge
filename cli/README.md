@@ -75,6 +75,21 @@ Then start `codex` as usual and approve the hooks named "Jauge : contrôle des q
 3. Run `/reload` in OpenCode.
 4. If you use "Sign in with ChatGPT", [link your ChatGPT account](#opencode-with-sign-in-with-chatgpt) once.
 
+### From a release
+
+For a fixed version without an agent or a Git clone, download `Jauge-CLI-vX.Y.Z.tar.gz` and its `.sha256` file from the same **Jauge CLI** entry in [Releases](https://github.com/Sygix/Jauge/releases). The Latest link is reserved for Android. In a new directory containing both files, substitute the release version:
+
+```bash
+version=0.1.0
+sha256sum -c "Jauge-CLI-v$version.tar.gz.sha256"
+tar -xzf "Jauge-CLI-v$version.tar.gz"
+cd "Jauge-CLI-v$version"
+```
+
+Keep the extracted directory in a permanent location. For Claude Code or Codex, follow the manual commands above, replacing `Sygix/Jauge` in `marketplace add` with the absolute path of this extracted directory. For OpenCode, use the extracted `cli/` directory for the plugin path and link its executable `jauge.ts` as `jauge`. Follow the same hook approval and account setup steps as above.
+
+Local archives stay on the selected version. To upgrade one, verify and extract the next archive separately and switch the local marketplace or OpenCode path and command link to the new directory. Keep the old directory until you verify the new one.
+
 ## Use
 
 Start your client as usual, then type in the session:
@@ -90,6 +105,7 @@ Start your client as usual, then type in the session:
 - **Write it as you say it:** `/jauge 5 heures 90 %`, `/jauge 90 % sur 5 heures et 80 % sur la semaine` and `/jauge cinq heures quatre-vingt-dix pour cent` also work, and so does `week`. In digits, the short form `/jauge 90 80` means 5-hour, then weekly. The reply always spells out both thresholds; anything Jauge does not understand changes nothing.
 - **Ask your agent**: "how much have I used, and when do my limits reset?" With an active threshold, agents can read usage, thresholds and reported reset times. In Claude Code and OpenCode, agents can also set or lower a threshold when asked. Only you can raise a threshold, turn Jauge off or arm auto-resume.
 - **Status:** one line per limit, with a green, orange or red mark for usage below, near or at the threshold. In OpenCode, only the mark is colored.
+- **Activation:** setting or restoring thresholds requests a new reading immediately. When you reopen a session, Jauge retries a failed or incomplete reading once within the same check. It never resends your prompt. A reading marked `non utilisée` is shown only to explain a blocked call. Work already in flight can still finish.
 
   ```text
   Jauge active
@@ -133,7 +149,7 @@ With **Claude Agent** in OpenCode, there is no setup: Jauge uses your local Clau
 
 ## Update
 
-Every commit on `main` is a new version.
+The three plugins share one CLI version. GitHub [Releases](https://github.com/Sygix/Jauge/releases) lists these as `jauge--vX.Y.Z`, independently of Android. For Git-based installations:
 
 | Client | Command | Then |
 | --- | --- | --- |
@@ -201,12 +217,12 @@ For Codex CLI, explain that automatic resumption requires a live session on the 
 
 ### 3. Update
 
-1. Find the local copy of the repository, `<repo>`, and note its version with `git -C <repo> rev-parse --short HEAD`:
+1. Find the local copy of the repository, `<repo>`, and note `version` in `<repo>/cli/package.json` and the commit with `git -C <repo> rev-parse --short HEAD`. Older installations may only have a commit. If the path is an extracted archive, follow [From a release](#from-a-release) and respect the user's version choice. Never run `git pull` in an extracted archive.
    - Claude Code: `installLocation` of `jauge` in `claude plugin marketplace list --json`. Also note the version in `claude plugin list`.
-   - Codex CLI: `root` of `jauge` in `codex plugin marketplace list --json`. The version in `codex plugin list --marketplace jauge` is always `local`.
+    - Codex CLI: `root` of `jauge` in `codex plugin marketplace list --json`. If `codex plugin list --marketplace jauge` reports `local`, check `cli/.codex-plugin/plugin.json`.
    - OpenCode: the clone.
 2. Run the command for the client from [Update](#update). If the clone has local changes or `git pull --ff-only` fails, stop and show the user why.
-3. Compare the versions again. If nothing changed, say that Jauge was already up to date.
+3. Compare the CLI versions again. A new Android tag or a documentation-only commit does not change the plugin version. If nothing changed, say that Jauge was already up to date.
 4. Otherwise, summarize `git -C <repo> log --oneline <old>..HEAD -- cli`, and look for changes to the limits in `git -C <repo> diff <old> HEAD -- cli/README.md`. If the [limits for all clients](#limits-for-all-clients) or those of the user's client changed, state them again as in step 5 of Install. If the old commit is no longer available, skip the summary and state the limits.
 5. [Verify](#4-verify), then give the user the step from the "Then" column of [Update](#update). They can check the result with `/jauge status`, or `jauge status` in Codex CLI.
 
@@ -267,11 +283,11 @@ You cannot check that the user approved the Codex hooks.
 | --- | --- | --- | --- |
 | Checked before | Every model request and compaction | Prompts, supported tools, new subagents and compaction; also after tools | Every model step and compaction |
 | Usage comes from | The session's last response and `/usage` | The local Codex server | The local Codex server, or `/usage` for Claude Agent |
-| Read at most | Once a minute for `/usage` | Every 30 seconds | At each check |
+| Routine reads | `/usage` every minute | Every 30 seconds | At each check |
 
 Reading usage runs no model turn.
 
-If a read fails, Jauge uses the last successful one for up to five minutes. After that, or if a counter you set a threshold for is missing, new work is blocked. The message gives the last reading, its age and your thresholds, so you can tell a failed read from a threshold that was reached. `off` always lifts the block.
+Activation, retries and checks after a pause can read sooner. If a read fails, a counter can serve as a backup while it is under five minutes old and its window has not reset. A missing required counter blocks new calls. Automatic continuation requires a fresh reading. `off` always lifts the block.
 
 A weekly limit that covers a single Claude model only stops requests to that model.
 
@@ -317,9 +333,9 @@ Codex fails if no keyring is available, for example on a server without a deskto
 From this directory:
 
 ```bash
-bun install --frozen-lockfile
-bun run check
-claude plugin validate ..
+bun --no-env-file --config=/dev/null install --frozen-lockfile
+bun --no-env-file --config=/dev/null run check
+bun --no-env-file --config=/dev/null run check:claude
 ```
 
 There is no build step. Claude Code and OpenCode load the TypeScript sources themselves; Bun runs the `jauge` command and the Codex hooks. Dependencies are only used for type checking and tests.

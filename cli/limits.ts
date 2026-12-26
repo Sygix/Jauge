@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { activeStatus, dateLocale, unreadableStatus, unreadableStop } from "./display.ts";
 import { describe } from "./policy.ts";
+import { currentWindows, GuardError, hasCounters, readQuota, recentUsage, withBackup } from "./quota.ts";
 import { claudeAccount } from "./resume.ts";
 import type { Policy } from "./policy.ts";
 import { claudeUsageArgs, parseClaudeUsage, resetTime } from "./usage.ts";
@@ -19,9 +20,7 @@ const localCodex = fileURLToPath(new URL("./node_modules/.bin/codex", import.met
 export const codexCommand = existsSync(localCodex) ? localCodex : "codex";
 export const localDateLocale = dateLocale(process.env.LC_ALL, process.env.LC_TIME, process.env.LANG);
 
-const maxStaleMs = 5 * 60_000;
-
-export class GuardError extends Error {}
+export { GuardError };
 
 class ReadError extends Error {
   last?: Report;
@@ -32,16 +31,20 @@ class ReadError extends Error {
   }
 }
 
-export async function withRecentFallback(name: string, read: () => Promise<Usage>, freshMs = 0): Promise<Usage> {
+export async function withRecentFallback(name: string, read: () => Promise<Usage>, freshMs = 0, policy?: Policy): Promise<Usage> {
   const directory = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "jauge");
   const file = join(directory, `${createHash("sha256").update(name).digest("hex").slice(0, 16)}.json`);
-  const saved = await readFile(file, "utf8").then(JSON.parse).catch(() => null);
-  const age = () => Date.now() - saved?.readAt;
-  if (age() >= 0 && age() < freshMs) return { ...saved.usage, readAt: saved.readAt };
+  const saved: Report | undefined = await readFile(file, "utf8").then(JSON.parse).catch(() => undefined);
+  const cached = recentUsage(saved, Date.now(), freshMs);
+  if (cached && hasCounters(cached, policy)) return cached;
   try {
     const usage = await read();
     const readAt = Date.now();
-    const temporary = `${file}.${process.pid}.${Date.now()}`;
+    if (!hasCounters(usage, policy)) {
+      const backup = recentUsage(saved, readAt);
+      return backup ? withBackup(usage, backup, readAt) : usage;
+    }
+    const temporary = `${file}.${process.pid}.${crypto.randomUUID()}`;
     await mkdir(directory, { recursive: true, mode: 0o700 })
       .then(() => writeFile(temporary, JSON.stringify({ readAt, usage }), { mode: 0o600 }))
       .then(() => rename(temporary, file))
@@ -49,15 +52,16 @@ export async function withRecentFallback(name: string, read: () => Promise<Usage
     return { ...usage, readAt };
   } catch (error) {
     if (error instanceof GuardError) throw error;
-    if (!(age() >= 0 && age() <= maxStaleMs)) throw new ReadError(error, saved?.usage ? saved : undefined);
-    return { ...saved.usage, readAt: saved.readAt, staleSeconds: Math.round(age() / 1000) };
+    const now = Date.now();
+    const backup = recentUsage(saved, now);
+    if (!backup || !hasCounters(backup, policy)) throw new ReadError(error, saved);
+    return withBackup(undefined, backup, now);
   }
 }
 
-export function claudeUsage(configDir?: string): Promise<Usage> {
+export function claudeUsage(configDir?: string, policy?: Policy): Promise<Usage> {
   const account = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? "";
-  return withRecentFallback(`claude:${account}`, () =>
-    readClaude(configDir).catch(() => readClaude(configDir)));
+  return withRecentFallback(`claude:${account}`, () => readQuota(() => readClaude(configDir), policy), 0, policy);
 }
 
 export async function claudeAccountAt(configDir?: string): Promise<string | undefined> {
@@ -80,8 +84,8 @@ async function readClaude(configDir?: string): Promise<Usage> {
   return parseClaudeUsage((await reading).stdout);
 }
 
-export function codexUsage(freshMs?: number): Promise<Usage> {
-  return withRecentFallback(`codex:${process.env.CODEX_HOME ?? ""}`, readCodex, freshMs);
+export function codexUsage(freshMs?: number, policy?: Policy): Promise<Usage> {
+  return withRecentFallback(`codex:${process.env.CODEX_HOME ?? ""}`, () => readCodex(policy), freshMs, policy);
 }
 
 export type CodexCall = (method: string, params: object) => Promise<any>;
@@ -147,12 +151,13 @@ export async function readCodexUsage(call: CodexCall): Promise<Usage> {
   if (!account.email) throw new GuardError("Codex n'indique pas l'email de ce compte ChatGPT.");
   const snapshot = await call("account/rateLimits/read", {});
   const main = snapshot?.rateLimitsByLimitId?.codex ?? snapshot?.rateLimits;
+  if (!main) throw new Error("Codex n’a renvoyé aucun relevé.");
   if (main?.limitId !== "codex") throw new GuardError("Quota Codex introuvable sur ce compte.");
   const meters: ({ windowDurationMins: number; usedPercent: number; resetsAt?: number } | null | undefined)[] = [main.primary, main.secondary];
   const fiveHour = meters.find(meter => meter?.windowDurationMins === 300);
   const week = meters.find(meter => meter?.windowDurationMins === 10_080);
   const workspace = workspaceRouting?.chatgptAccountId;
-  return {
+  return currentWindows({
     fiveHour: fiveHour?.usedPercent,
     week: week?.usedPercent,
     resetsAt: {
@@ -163,11 +168,11 @@ export async function readCodexUsage(call: CodexCall): Promise<Usage> {
     ...(typeof workspace === "string" && workspace ? {
       workspaceTag: createHash("sha256").update(workspace).digest("hex"),
     } : {}),
-  };
+  });
 }
 
-export function readCodex(): Promise<Usage> {
-  return withCodexServer(readCodexUsage);
+export function readCodex(policy?: Policy): Promise<Usage> {
+  return readQuota(() => withCodexServer(readCodexUsage), policy);
 }
 
 export async function usageStatus(read: () => Promise<Usage>, policy: Policy, includeUTC = false): Promise<string> {

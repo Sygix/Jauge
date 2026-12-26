@@ -1,12 +1,15 @@
 {
   "name": "jauge",
+  "version": "0.1.0",
   "private": true,
   "description": "Usage thresholds for Claude Code, OpenCode and Codex CLI sessions",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "exports": "./index.ts",
   "scripts": {
-    "check": "tsc && bun test"
+    "check": "tsc && bun --no-env-file --config=/dev/null scripts/version.ts && bun --no-env-file --config=/dev/null test .spec.ts",
+    "version:set": "bun --no-env-file --config=/dev/null scripts/version.ts set",
+    "check:claude": "claude plugin validate --strict .. && claude plugin test ."
   },
   "devDependencies": {
     "@opencode/plugin": "2.6.7",

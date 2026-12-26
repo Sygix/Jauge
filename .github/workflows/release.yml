@@ -102,4 +102,4 @@ jobs:
             *) echo "::error::Release $TAG is already published"; exit 1 ;;
           esac
           gh release upload "$TAG" "Jauge-$TAG.apk" --clobber
-          gh release edit "$TAG" --draft=false
+          gh release edit "$TAG" --draft=false --latest

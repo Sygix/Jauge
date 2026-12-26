@@ -1,5 +1,7 @@
 {
   "name": "jauge",
+  "version": "0.1.0",
+  "author": { "name": "Sygix" },
   "description": "Usage thresholds for Claude Code sessions, set with /jauge",
   "license": "AGPL-3.0-or-later",
   "repository": "https://github.com/Sygix/Jauge"

@@ -335,9 +335,12 @@ async function codexHook() {
         await forget(resumeFile);
       }
     }
-    const text = policy && update.isStatus
-      ? `${await usageStatus(() => codexUsage(hookFreshMs), policy)}\nReprise automatique ${activation ? "active pour cette session" : "désactivée"}.`
-      : update.text;
+    const active = update.policy;
+    let text = update.text;
+    if (active && (update.isStatus || active !== policy)) {
+      text = await usageStatus(() => codexUsage(update.isStatus ? hookFreshMs : 0, active), active);
+      if (update.isStatus) text += `\nReprise automatique ${activation ? "active pour cette session" : "désactivée"}.`;
+    }
     return print({ continue: false, systemMessage: withAnsi(withoutSlash(text)) });
   }
   if (automatic && (!policy || !delivery || hookSessionID !== sessionID && hookSessionID !== delivery.destination ||
@@ -351,7 +354,7 @@ async function codexHook() {
     const recorded = await optionalText(`${path}.pause`);
     const paused = recorded !== undefined;
     const watched = recorded?.split("\n").filter(Boolean) ?? [];
-    const usage = automatic ? await withCodexDaemon(readCodexUsage) : await codexUsage(manual && paused ? 0 : hookFreshMs);
+    const usage = automatic ? await withCodexDaemon(readCodexUsage) : await codexUsage(manual && paused ? 0 : hookFreshMs, policy);
     verdict = assess(usage, policy);
     if (manual && paused && (!verdict.stop || verdict.isMissing)) {
       const readings = readingsOf(usage, policy);

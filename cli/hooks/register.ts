@@ -5,17 +5,13 @@ import { parseCommand } from "../command.ts";
 import { agentPolicy, agentTool, commandPolicy } from "../policy.ts";
 import type { Policy, Saved, Update } from "../policy.ts";
 import { claudeAccount, hasWorkLeft, Resume, resumeSignOff, resumeText, unconfirmed } from "../resume.ts";
-import { assess, claudeUsageArgs, parseClaudeUsage, resetTime, signOff } from "../usage.ts";
-import type { Report, Usage, Verdict } from "../usage.ts";
+import { assess, signOff } from "../usage.ts";
+import type { Usage, Verdict } from "../usage.ts";
+import { currentUsage } from "./claude.ts";
 
-const refreshMs = 60_000;
-const maxAgeMs = 5 * 60_000;
 const readFailure = "réseau ou serveur injoignable ?";
 const failed = "Jauge : contrôle des quotas en erreur, travail bloqué. /jauge off pour désactiver.";
 
-let report: Report | undefined;
-let attemptedAt = -Infinity;
-let pending: Promise<Report | undefined> | undefined;
 const warnedTurns = new Set<string>();
 const resume = new Resume();
 const agents = new Map<string, Resume>();
@@ -51,7 +47,7 @@ async function localeFor($: EngineInterface): Promise<string | undefined> {
   return dateLocale(...settings);
 }
 
-async function apply($: EngineInterface, { policy, last, text: summary, isStatus }: Update, includeUTC = false): Promise<string> {
+async function apply($: EngineInterface, current: Policy | null, { policy, last, text: summary, isStatus }: Update, includeUTC = false): Promise<string> {
   if (isStatus) {
     if (!policy) return summary;
     const dates = { locale: await localeFor($), includeUTC };
@@ -59,72 +55,19 @@ async function apply($: EngineInterface, { policy, last, text: summary, isStatus
     return [await status($, policy, dates), resume.status(dates),
       ...paused.map(agent => `Sous-agent · ${agent.status(dates)}`)].join("\n");
   }
+  if (policy === current) return summary;
   if (!policy) resetResume(true);
   await $.store.set(`session:${await $.session.id()}`, { policy, ...(last ? { last } : {}) });
   const { deny } = await $.env.set("JAUGE_POLICY", JSON.stringify(policy));
-  return deny ? `${summary}\nLes processus claude lancés par cette session ne sont pas couverts : ${deny}` : summary;
-}
-
-async function refresh($: EngineInterface): Promise<Report | undefined> {
-  attemptedAt = await $.clock.now();
-  try {
-    const { stdout } = await $.process.run(["claude", ...claudeUsageArgs], { stdin: "", timeoutMs: 10_000 });
-    const fresh = { readAt: await $.clock.now(), usage: parseClaudeUsage(stdout) };
-    report = fresh;
-    await $.store.set("report", fresh).catch(() => {});
-    return fresh;
-  } catch {
-    return;
-  }
-}
-
-async function currentUsage($: EngineInterface, force = false): Promise<{ usage: Usage; isFresh: boolean }> {
-  const { rateLimits } = await $.session.usage();
-  const started = await $.clock.now();
-  report ??= await $.store.get("report") as Report | undefined;
-  const live = (kind: string) => rateLimits.find(limit =>
-    limit.kind === kind && !(limit.resetsAt && Date.parse(limit.resetsAt) <= started));
-  const fiveHour = live("five_hour");
-  const week = live("seven_day");
-  const isLive = fiveHour?.percentUsed !== undefined && week?.percentUsed !== undefined;
-  const isDue = (age: number) => age >= refreshMs;
-  let fresh: Report | undefined;
-  if (force || pending || (isDue(started - (report?.readAt ?? -Infinity)) && (!isLive || isDue(started - attemptedAt)))) {
-    fresh = await (pending ??= refresh($).finally(() => { pending = undefined; }));
-  }
-  const isUsable = report && await $.clock.now() - report.readAt <= maxAgeMs;
-  const read = isUsable ? report!.usage : undefined;
-  const staleSeconds = read && report!.readAt < attemptedAt
-    ? Math.max(0, Math.round((started - report!.readAt) / 1000)) : undefined;
-  if (force) return {
-    usage: fresh ? { ...fresh.usage, readAt: fresh.readAt } : { ...read, staleSeconds: staleSeconds ?? 0 },
-    isFresh: fresh !== undefined,
-  };
-  const highest = (...values: (number | undefined)[]) => {
-    const known = values.filter(value => value !== undefined);
-    return known.length ? Math.max(...known) : undefined;
-  };
-  return {
-    usage: {
-      fiveHour: highest(fiveHour?.percentUsed, read?.fiveHour),
-      week: highest(week?.percentUsed, read?.week),
-      resetsAt: {
-        fiveHour: read?.resetsAt?.fiveHour ?? resetTime(Date.parse(fiveHour?.resetsAt ?? "")),
-        week: read?.resetsAt?.week ?? resetTime(Date.parse(week?.resetsAt ?? "")),
-      },
-      models: read?.models,
-      readAt: isUsable ? report!.readAt : undefined,
-      staleSeconds,
-    },
-    isFresh: read !== undefined,
-  };
+  const text = policy ? await status($, policy, { locale: await localeFor($), includeUTC }, "activate") : summary;
+  return deny ? `${text}\nLes processus claude lancés par cette session ne sont pas couverts : ${deny}` : text;
 }
 
 async function check($: EngineInterface, model?: string, turnId?: string): Promise<Verdict> {
   const turn = turnId ? turns.get(turnId) : undefined;
   const policy = await policyFor($);
   if (!policy) return {};
-  const { usage, isFresh } = await currentUsage($);
+  const { usage, isFresh, report } = await currentUsage($, policy);
   const verdict = assess(usage, policy, model);
   if (turn && model && verdict.blockers && !verdict.isMissing) {
     turn.candidate = { usage, policy, model, verdict };
@@ -148,7 +91,7 @@ function watch($: EngineInterface, recovery: Resume, agentId?: string): void {
     const model = agentId === undefined ? await $.session.model() : recovery.pause?.model;
     if (!model) return;
     const before = await account($);
-    const { usage } = await currentUsage($, true);
+    const { usage } = await currentUsage($, policy, "resume");
     const after = await account($);
     return { policy, model, usage, account: before === after ? after : undefined };
   }, async () => {
@@ -166,7 +109,7 @@ function watch($: EngineInterface, recovery: Resume, agentId?: string): void {
       const policy = await policyFor($);
       if (!policy) return "cancel";
       const model = await $.session.model();
-      const { usage, isFresh } = await currentUsage($, true);
+      const { usage, isFresh } = await currentUsage($, policy, "resume");
       const { stop, warning } = assess(usage, policy, model);
       if (!isFresh || stop || warning || resume.pause) return "defer";
       if (recovery.pause !== pause) return "cancel";
@@ -190,8 +133,8 @@ function isUnreadable(usage: Usage, verdict: Verdict): boolean {
   return verdict.isMissing || (usage.fiveHour === undefined && usage.week === undefined);
 }
 
-async function status($: EngineInterface, policy: Policy, dates: DateDisplay): Promise<string> {
-  const { usage, isFresh } = await currentUsage($);
+async function status($: EngineInterface, policy: Policy, dates: DateDisplay, mode: "check" | "activate" = "check"): Promise<string> {
+  const { usage, isFresh, report } = await currentUsage($, policy, mode);
   return isFresh || !isUnreadable(usage, assess(usage, policy)) ? activeStatus(usage, policy, dates)
     : unreadableStatus(readFailure, report, policy, await $.clock.now(), dates);
 }
@@ -228,7 +171,7 @@ export const register: Register = on => {
       const locale = action === "resumeOn" && resume.pause ? await localeFor($) : undefined;
       return { text: resume.command(action, saved.policy, locale) };
     }
-    return { text: await apply($, commandPolicy(e.args, saved)) };
+    return { text: await apply($, saved.policy, commandPolicy(e.args, saved)) };
   });
 
   on("prompt.submit", async ($, e, next) => {
@@ -246,7 +189,7 @@ export const register: Register = on => {
         if (policy) {
           const model = await $.session.model();
           const before = automatic ? await account($) : undefined;
-          const { usage } = await currentUsage($, true);
+          const { usage } = await currentUsage($, policy, "resume");
           if (automatic && (!before || before !== pause.account || before !== await account($) ||
               automatic.agentId === undefined && model !== pause.model)) return { drop: unconfirmed };
           const { stop, warning } = recovery.manualVerdict({ model: automatic ? pause.model : model, usage, policy });
@@ -287,8 +230,10 @@ export const register: Register = on => {
     return next(e);
   });
 
-  on("tool.call", { tool: "mcp__jauge__thresholds" }, async ($, e) =>
-    ({ result: await apply($, agentPolicy(e, await savedFor($)), true) }));
+  on("tool.call", { tool: "mcp__jauge__thresholds" }, async ($, e) => {
+    const saved = await savedFor($);
+    return { result: await apply($, saved.policy, agentPolicy(e, saved), true) };
+  });
 
   on("ui.render", { component: "CommandOutput", props: { command: "jauge" } }, ($, e, next) => {
     const { Box, Text } = $.ui.resolve(e);
