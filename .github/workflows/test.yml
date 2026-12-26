@@ -63,8 +63,7 @@ jobs:
           test -x "$name/cli/jauge.ts"
           test -f "$name/cli/.codex-plugin/plugin.json"
           test -f "$name/cli/hooks/codex.json"
-          ln -s "$GITHUB_WORKSPACE/cli/node_modules" "$name/cli/node_modules"
-          bun --no-env-file --config=/dev/null -e 'await import(process.argv[1])' "$dist/$name/cli/index.ts"
+          bun --no-env-file --config=/dev/null build "$name/cli/index.ts" --target=node --external=@opencode/plugin --outdir="$RUNNER_TEMP/check"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: cli-release
@@ -123,8 +122,20 @@ jobs:
           VERSION: ${{ needs.cli.outputs.version }}
         run: |
           file="Jauge-CLI-v$VERSION.tar.gz"
+          tag="jauge--v$VERSION"
           sha256sum -c "$file.sha256"
-          gh release create "jauge--v$VERSION" "$file" "$file.sha256" \
-            --target "$GITHUB_SHA" --latest=false --title "Jauge CLI v$VERSION" \
+          if ! gh api "repos/$GH_REPO/git/ref/tags/$tag" --silent 2>/dev/null; then
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
+          fi
+          if [ "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" != "$GITHUB_SHA" ]; then
+            echo "::error::Existing tag $tag points to a different commit"
+            exit 1
+          fi
+          if gh release view "$tag" --json isDraft --jq .isDraft | grep -qx false; then
+            echo "$tag is already published"
+            exit 0
+          fi
+          gh release create "$tag" "$file" "$file.sha256" \
+            --verify-tag --latest=false --title "Jauge CLI v$VERSION" \
             --notes "Claude Code, Codex CLI and OpenCode. [Installation and updates](https://github.com/$GH_REPO/blob/$GITHUB_SHA/cli/README.md#install)." \
             --generate-notes

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { activeStatus, dateLocale, unreadableStatus, unreadableStop } from "./display.ts";
 import { describe } from "./policy.ts";
-import { currentWindows, GuardError, hasCounters, readQuota, recentUsage, withBackup } from "./quota.ts";
+import { currentWindows, fallback, GuardError, hasCounters, readQuota, recentUsage, reconcile } from "./quota.ts";
 import { claudeAccount } from "./resume.ts";
 import type { Policy } from "./policy.ts";
 import { claudeUsageArgs, parseClaudeUsage, resetTime } from "./usage.ts";
@@ -36,26 +36,23 @@ export async function withRecentFallback(name: string, read: () => Promise<Usage
   const file = join(directory, `${createHash("sha256").update(name).digest("hex").slice(0, 16)}.json`);
   const saved: Report | undefined = await readFile(file, "utf8").then(JSON.parse).catch(() => undefined);
   const cached = recentUsage(saved, Date.now(), freshMs);
-  if (cached && hasCounters(cached, policy)) return cached;
+  if (cached && cached.staleSeconds === undefined && hasCounters(cached, policy)) return cached;
   try {
-    const usage = await read();
-    const readAt = Date.now();
-    if (!hasCounters(usage, policy)) {
-      const backup = recentUsage(saved, readAt);
-      return backup ? withBackup(usage, backup, readAt) : usage;
-    }
+    const usage = reconcile(await read(), saved, Date.now());
+    if (!hasCounters(usage, policy)) return usage;
+    const readAt = usage.readAt;
     const temporary = `${file}.${process.pid}.${crypto.randomUUID()}`;
     await mkdir(directory, { recursive: true, mode: 0o700 })
       .then(() => writeFile(temporary, JSON.stringify({ readAt, usage }), { mode: 0o600 }))
       .then(() => rename(temporary, file))
       .catch(() => {});
-    return { ...usage, readAt };
+    return usage;
   } catch (error) {
     if (error instanceof GuardError) throw error;
     const now = Date.now();
     const backup = recentUsage(saved, now);
     if (!backup || !hasCounters(backup, policy)) throw new ReadError(error, saved);
-    return withBackup(undefined, backup, now);
+    return fallback(backup, now);
   }
 }
 

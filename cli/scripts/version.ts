@@ -24,7 +24,7 @@ if (action === "compare") {
   const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" });
   const previous = JSON.parse(git("show", `${value}:cli/package.json`)).version;
   const changed = git("diff", "--name-only", value, "HEAD", "--", ".", "../.claude-plugin")
-    .split("\n").some(path => /(?:\.ts|\.json)$/.test(path) && !/(?:\.(spec|test)\.ts|^cli\/(scripts\/|tsconfig.json))$/.test(path));
+    .split("\n").some(path => /\.(ts|json)$/.test(path) && !/(\.(spec|test)\.ts$|^cli\/(scripts\/|tsconfig\.json$))/.test(path));
   if (previous && previous !== version) {
     const old = previous.split(".").map(Number);
     const delta = version.split(".").map((n, i) => Number(n) - old[i]).find(n => n !== 0);

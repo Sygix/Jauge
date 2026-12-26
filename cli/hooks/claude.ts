@@ -1,6 +1,6 @@
 import type { EngineInterface } from "claude-code";
 import type { Policy } from "../policy.ts";
-import { currentWindows, hasCounters, readQuota, recentUsage, withBackup } from "../quota.ts";
+import { currentWindows, fallback, hasCounters, readQuota, recentUsage, reconcile } from "../quota.ts";
 import { claudeUsageArgs, isKnown, parseClaudeUsage, resetTime } from "../usage.ts";
 import type { Report, Usage } from "../usage.ts";
 
@@ -17,11 +17,13 @@ async function refresh($: EngineInterface, policy: Policy): Promise<Report | und
     return parseClaudeUsage(result.stdout);
   }, policy).catch(() => undefined);
   if (!usage) return;
-  const fresh = { usage, readAt: await $.clock.now() };
-  if (!hasCounters(usage, policy)) return fresh;
-  report = fresh;
-  await $.store.set("report", fresh).catch(() => {});
-  return fresh;
+  const reading = reconcile(usage, report, await $.clock.now());
+  const result = { usage: reading, readAt: reading.readAt };
+  if (hasCounters(reading, policy)) {
+    report = result;
+    await $.store.set("report", result).catch(() => {});
+  }
+  return result;
 }
 
 async function sessionUsage($: EngineInterface): Promise<Usage> {
@@ -52,20 +54,19 @@ export async function currentUsage($: EngineInterface, policy: Policy, mode: "ch
   const cached = recentUsage(report, now, refreshMs);
   const due = now < attemptedAt || now - attemptedAt >= refreshMs;
   let fresh: Report | undefined;
-  if (mode !== "check" || pending || (!cached || !hasCounters(cached, policy)) && (due || !hasCounters(live, policy))) {
+  const needsRefresh = !cached || cached.staleSeconds !== undefined || !hasCounters(cached, policy);
+  if (mode !== "check" || pending || needsRefresh && (due || !hasCounters(live, policy))) {
     fresh = await (pending ??= refresh($, policy).finally(() => { pending = undefined; }));
     if (mode === "resume") {
       const usage = recentUsage(fresh, await $.clock.now());
-      return { usage: usage ?? { staleSeconds: 0 }, isFresh: !!usage, report };
+      return { usage: usage ?? { staleSeconds: 0 }, isFresh: !!usage && usage.staleSeconds === undefined, report };
     }
     live = await sessionUsage($);
   }
   const end = await $.clock.now();
   live = currentWindows(live, end);
-  const saved = recentUsage(report, end);
-  const partial = recentUsage(fresh, end);
-  const read = saved && (fresh && fresh !== report || saved.readAt! < attemptedAt)
-    ? withBackup(partial, saved, end) : partial ?? saved;
+  const saved = recentUsage(fresh ?? report, end);
+  const read = saved && saved.readAt < attemptedAt ? fallback(saved, end) : saved;
   const usage: Usage = {
     fiveHour: highest(live.fiveHour, read?.fiveHour),
     week: highest(live.week, read?.week),

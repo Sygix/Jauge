@@ -1,4 +1,5 @@
 import type { Policy } from "./policy.ts";
+import { hasCounters } from "./quota.ts";
 import { isKnown, readingsOf, warningBoundary } from "./usage.ts";
 import type { Report, Usage } from "./usage.ts";
 
@@ -105,7 +106,7 @@ function statusDetails(usage: Usage, policy: Policy, dates: DateDisplay, now: nu
 export function activeStatus(usage: Usage, policy: Policy, dates: DateDisplay = {}): string {
   const stale = usage.staleSeconds === undefined ? ""
     : ` · lecture de secours d’il y a ${usage.staleSeconds} s (actualisation impossible)`;
-  const missing = readingsOf(usage, policy).some(row => !isKnown(row.used) && (row.label === "5 h" || row.label === "semaine"));
+  const missing = !hasCounters(usage, policy);
   const title = `Jauge active${stale}${missing ? " · compteur requis manquant, travail bloqué" : ""}`;
   return [title, usageTable(usage, policy), ...statusDetails(usage, policy, dates, Date.now())]
     .filter(Boolean).join("\n");

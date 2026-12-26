@@ -87,7 +87,7 @@ export function readingsOf(usage: Usage, policy: Policy, isWatched: (name?: stri
   const readings: Reading[] = [];
   for (const [key, label] of [["fiveHour", "5 h"], ["week", "semaine"]] as const) {
     const used = usage[key];
-    if (policy[key] === undefined && used === undefined) continue;
+    if (policy[key] === undefined && used === undefined && usage.resetsAt?.[key] === undefined) continue;
     readings.push({ label, used, limit: policy[key] ?? 95, resetsAt: usage.resetsAt?.[key] });
   }
   for (const { name, percent, resetsAt } of usage.models ?? []) {

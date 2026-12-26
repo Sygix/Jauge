@@ -385,8 +385,24 @@ test("counters expire separately and the cache cannot cross a reset or clock rol
   setSystemTime(now + 1000);
   await assert.rejects(withRecentFallback("reset", offline, 30_000, policy));
   assert.equal(assess(currentWindows(usage), policy).isMissing, true);
+  assert.equal(assess(currentWindows(usage), { week: 80, margin: 5 }).isMissing, true);
   setSystemTime(now - 1);
   await assert.rejects(withRecentFallback("reset", offline, 30_000, policy));
+});
+
+test("a session with only a 5 h threshold preserves shared weekly readings without extending their life", async () => {
+  const start = Date.now();
+  setSystemTime(start);
+  await withRecentFallback("shared", async () => ({ fiveHour: 1, week: 42 }));
+  setSystemTime(start + 60_000);
+  const mixed = await withRecentFallback("shared", async () => ({ fiveHour: 2 }), 0, { fiveHour: 80, margin: 5 });
+  assert.equal(mixed.staleSeconds, 60);
+  const offline = async () => { throw new Error("offline"); };
+  const backup = await withRecentFallback("shared", offline, 0, policy);
+  assert.match(assess(backup, policy).stop!, /semaine à 42 %/);
+  assert.equal(backup.fiveHour, 2);
+  setSystemTime(start + 300_000);
+  await assert.rejects(withRecentFallback("shared", offline, 0, policy));
 });
 
 test("a failed read uses a recent reading, then blocks", async () => {

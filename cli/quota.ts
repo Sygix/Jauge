@@ -16,7 +16,9 @@ export function currentWindows(usage: Usage, now = Date.now()): Usage {
   return result;
 }
 
-export function recentUsage(report: Report | undefined, now: number, lifetime = maxAgeMs): Usage | undefined {
+type DatedUsage = Usage & { readAt: number };
+
+export function recentUsage(report: Report | undefined, now: number, lifetime = maxAgeMs): DatedUsage | undefined {
   if (!report?.usage || !Number.isFinite(report.readAt)) return;
   const age = now - report.readAt;
   if (age < 0 || age >= Math.min(lifetime, maxAgeMs)) return;
@@ -25,21 +27,28 @@ export function recentUsage(report: Report | undefined, now: number, lifetime = 
 
 export function hasCounters(usage: Usage, policy?: Policy): boolean {
   return (isKnown(usage.fiveHour) || isKnown(usage.week)) &&
-    (policy?.fiveHour === undefined || isKnown(usage.fiveHour)) &&
-    (policy?.week === undefined || isKnown(usage.week));
+    (["fiveHour", "week"] as const).every(key => isKnown(usage[key]) ||
+      policy?.[key] === undefined && usage.resetsAt?.[key] === undefined);
 }
 
-export function withBackup(usage: Usage | undefined, backup: Usage, now: number): Usage {
-  if (usage && (usage.accountTag !== backup.accountTag || usage.workspaceTag !== backup.workspaceTag)) return usage;
-  const combined = { ...backup, staleSeconds: Math.round((now - backup.readAt!) / 1000) };
-  if (!usage) return combined;
+export function fallback(backup: DatedUsage, now: number): DatedUsage {
+  return { ...backup, staleSeconds: Math.round((now - backup.readAt) / 1000) };
+}
+
+export function reconcile(usage: Usage, previous: Report | undefined, now: number): DatedUsage {
+  const fresh = { ...usage, readAt: now };
+  const backup = recentUsage(previous, now);
+  if (!backup || usage.accountTag !== backup.accountTag || usage.workspaceTag !== backup.workspaceTag) return fresh;
+  const missing = (["fiveHour", "week"] as const).filter(key => !isKnown(usage[key]) && isKnown(backup[key]));
+  if (!missing.length) return fresh;
+  const mixed = fallback(backup, now);
   for (const key of ["fiveHour", "week"] as const) {
-    if (!isKnown(usage[key])) continue;
-    combined[key] = usage[key];
-    combined.resetsAt = { ...combined.resetsAt, [key]: usage.resetsAt?.[key] };
+    if (missing.includes(key)) continue;
+    mixed[key] = usage[key];
+    mixed.resetsAt = { ...mixed.resetsAt, [key]: usage.resetsAt?.[key] };
   }
-  if (usage.models?.length) combined.models = usage.models;
-  return combined;
+  if (usage.models?.length) mixed.models = usage.models;
+  return mixed;
 }
 
 export async function readQuota(read: () => Promise<Usage>, policy?: Policy): Promise<Usage> {
@@ -48,7 +57,7 @@ export async function readQuota(read: () => Promise<Usage>, policy?: Policy): Pr
     try {
       const usage = currentWindows(await read());
       if (hasCounters(usage, policy)) return usage;
-      if (hasCounters(usage)) partial = usage;
+      if (isKnown(usage.fiveHour) || isKnown(usage.week)) partial = usage;
     } catch (error) {
       if (error instanceof GuardError || (error as { code?: string })?.code === "ENOENT") throw error;
       if (attempt && !partial) throw error;
