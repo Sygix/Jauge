@@ -7,10 +7,8 @@ const old = { readAt: Date.now() - 15 * 3_600_000, usage: { fiveHour: 13, week: 
 
 function result(percent: number) {
   const limits = [{ kind: "session", percent }, { kind: "weekly_all", percent: 1 }];
-  const stdout = [
-    { type: "assistant", usage_report: { rate_limits: { limits } } },
-    { type: "result", subtype: "success", num_turns: 0, total_cost_usd: 0 },
-  ].map(row => JSON.stringify(row)).join("\n");
+  const stdout = JSON.stringify({ type: "control_response",
+    response: { subtype: "success", response: { rate_limits: { limits } } } });
   return { value: { exitCode: 0, stdout, stderr: "", isStdoutTruncated: false, isStderrTruncated: false } };
 }
 
@@ -34,13 +32,27 @@ async function firstStep($: Engine) {
   return step.value.answer;
 }
 
-test("the first step after restart retries /usage without replaying the prompt", async ($, on) => {
+test("the first step after restart retries the reading without replaying the prompt", async ($, on) => {
   session(on);
   on("session.usage", () => measured());
   let calls = 0;
   on("process.run", () => ++calls === 1 ? { deny: "timeout" } : result(5));
   expect(await firstStep($)).toBe("ok");
   expect(calls).toBe(2);
+});
+
+test("a resumed session asks for the quotas alone, never for the transcript scan of /usage", async ($, on) => {
+  session(on);
+  on("session.usage", () => measured());
+  const requests: { argv: readonly string[]; stdin?: unknown }[] = [];
+  on("process.run", (_, e) => {
+    requests.push({ argv: e.argv, stdin: e.init?.stdin });
+    return result(5);
+  });
+  expect(await firstStep($)).toBe("ok");
+  expect(requests.length).toBe(1);
+  expect(requests[0]!.argv).not.toContain("/usage");
+  expect(String(requests[0]!.stdin)).toContain('"skip_behaviors":true');
 });
 
 test("a fresh reading at the threshold blocks the very first step", async ($, on) => {
@@ -63,8 +75,10 @@ test("a failed refresh checks session counters again before rejecting a prompt",
 test("a persistent outage cannot admit work using yesterday's reading", async ($, on) => {
   session(on);
   on("session.usage", () => measured());
-  on("process.run", () => ({ deny: "timeout" }));
-  expect(await firstStep($)).toContain("non utilisée");
+  on("process.run", () => ({ deny: "refused" }));
+  const answer = await firstStep($);
+  expect(answer).toContain("non utilisée");
+  expect(answer).toContain("réponse inattendue");
 });
 
 test("setting thresholds bypasses even a warm cache", async ($, on) => {

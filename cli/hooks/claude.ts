@@ -1,21 +1,25 @@
 import type { EngineInterface } from "claude-code";
 import type { Policy } from "../policy.ts";
-import { currentWindows, fallback, hasCounters, readQuota, recentUsage, reconcile } from "../quota.ts";
-import { claudeUsageArgs, isKnown, parseClaudeUsage, resetTime } from "../usage.ts";
+import { causeOf, currentWindows, fallback, hasCounters, readQuota, recentUsage, reconcile } from "../quota.ts";
+import { claudeUsageArgs, claudeUsageRequest, isKnown, parseClaudeUsage, resetTime } from "../usage.ts";
 import type { Report, Usage } from "../usage.ts";
 
 const refreshMs = 60_000;
 let report: Report | undefined;
 let pending: Promise<Report | undefined> | undefined;
 let attemptedAt = -Infinity;
+let cause = causeOf(undefined);
 
 async function refresh($: EngineInterface, policy: Policy): Promise<Report | undefined> {
   attemptedAt = await $.clock.now();
-  const usage = await readQuota(async () => {
-    const result = await $.process.run(["claude", ...claudeUsageArgs], { stdin: "", timeoutMs: 10_000 });
-    if (result.exitCode !== 0 || result.isStdoutTruncated) throw new Error("Échec de /usage.");
+  const usage = await readQuota(async timeoutMs => {
+    const result = await $.process.run(["claude", ...claudeUsageArgs], { stdin: claudeUsageRequest, timeoutMs });
+    if (result.exitCode !== 0 || result.isStdoutTruncated) throw new Error("Lecture des quotas interrompue.");
     return parseClaudeUsage(result.stdout);
-  }, policy).catch(() => undefined);
+  }, policy).catch(error => {
+    cause = causeOf(error);
+    return undefined;
+  });
   if (!usage) return;
   const reading = reconcile(usage, report, await $.clock.now());
   const result = { usage: reading, readAt: reading.readAt };
@@ -59,7 +63,7 @@ export async function currentUsage($: EngineInterface, policy: Policy, mode: "ch
     fresh = await (pending ??= refresh($, policy).finally(() => { pending = undefined; }));
     if (mode === "resume") {
       const usage = recentUsage(fresh, await $.clock.now());
-      return { usage: usage ?? { staleSeconds: 0 }, isFresh: !!usage && usage.staleSeconds === undefined, report };
+      return { usage: usage ?? { staleSeconds: 0 }, isFresh: !!usage && usage.staleSeconds === undefined, report, cause };
     }
     live = await sessionUsage($);
   }
@@ -78,5 +82,5 @@ export async function currentUsage($: EngineInterface, policy: Policy, mode: "ch
     readAt: read?.readAt,
     staleSeconds: read?.staleSeconds,
   };
-  return { usage, isFresh: !!read, report };
+  return { usage, isFresh: !!read, report, cause };
 }

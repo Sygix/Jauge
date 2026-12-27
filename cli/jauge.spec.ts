@@ -9,9 +9,9 @@ import openCodePlugin from "./index.ts";
 import * as limits from "./limits.ts";
 import { GuardError, localDateLocale, unavailable, usageStatus, withRecentFallback } from "./limits.ts";
 import { agentPolicy, commandPolicy, promptCommand } from "./policy.ts";
-import { currentWindows, readQuota } from "./quota.ts";
+import { causeOf, currentWindows, readQuota } from "./quota.ts";
 import { hasWorkLeft, Resume, unconfirmed } from "./resume.ts";
-import { assess, parseClaudeUsage } from "./usage.ts";
+import { assess, claudeUsageArgs, claudeUsageRequest, parseClaudeUsage } from "./usage.ts";
 
 const policy = { fiveHour: 80, week: 40, margin: 5 };
 
@@ -119,16 +119,30 @@ test("a model-specific weekly limit only applies to that model", () => {
   assert.match(assess({ ...usage, models: [{ percent: 41 }] }, policy).stop ?? "", /spécifique/);
 });
 
-test("parseClaudeUsage reads the usage report and rejects a model turn", () => {
+test("Claude quotas are read without scanning transcripts or running a model turn", () => {
+  assert.equal(claudeUsageArgs.includes("/usage"), false);
+  assert.deepEqual(JSON.parse(claudeUsageRequest).request, { subtype: "get_usage", skip_behaviors: true });
   const reset = "2026-10-10T16:29:59.777506+00:00";
   const limits = [{ kind: "session", percent: 11, resets_at: reset }, { kind: "weekly_all", percent: 35, resets_at: "invalid" },
     { kind: "weekly_scoped", percent: 39, resets_at: reset, scope: { model: { display_name: "Fable" } } }];
-  const output = (turns: number) => [{ type: "assistant", usage_report: { rate_limits: { limits } } },
-    { type: "result", subtype: "success", num_turns: turns, total_cost_usd: 0 }].map(line => JSON.stringify(line)).join("\n");
-  assert.deepEqual(parseClaudeUsage(output(0)),
+  const output = (response: object) => [{ type: "system", subtype: "init" }, { type: "control_response", response }]
+    .map(line => JSON.stringify(line)).join("\n");
+  const reply = (rate_limits: object | null) => output({ subtype: "success", request_id: "jauge", response: { rate_limits } });
+  assert.deepEqual(parseClaudeUsage(reply({ limits }), Date.parse(reset) - 1),
     { fiveHour: 11, week: 35, resetsAt: { fiveHour: Date.parse(reset), week: undefined },
       models: [{ name: "Fable", percent: 39, resetsAt: Date.parse(reset) }], credits: undefined });
-  assert.throws(() => parseClaudeUsage(output(1)));
+  for (const empty of [null, {}, { limits: [] }]) {
+    const usage = parseClaudeUsage(reply(empty));
+    assert.equal(usage.fiveHour ?? usage.week, undefined);
+  }
+  const expired = Date.parse(reset);
+  for (const [age, percent] of [[-1, 11], [0, 0], [89_999, 0], [90_000, undefined]] as const) {
+    const usage = currentWindows(parseClaudeUsage(reply({ limits }), expired + age), expired + age);
+    assert.equal(usage.fiveHour, percent, `5 h window expired for ${age} ms`);
+    assert.equal(usage.models?.[0]?.percent, percent === 11 ? 39 : percent);
+    assert.equal(usage.week, 35);
+  }
+  assert.throws(() => parseClaudeUsage(output({ subtype: "error", error: "Unsupported control request subtype: get_usage" })));
 });
 
 test("promptCommand only catches Jauge commands", () => {
@@ -354,6 +368,23 @@ test("the same check retries timeouts and missing counters, never a guard refusa
   let calls = 0;
   await assert.rejects(readQuota(async () => { calls++; throw new GuardError("account"); }), GuardError);
   assert.equal(calls, 1);
+});
+
+test("a slow read keeps the whole time budget instead of being cut and started again", async () => {
+  const start = Date.now();
+  setSystemTime(start);
+  const budgets: number[] = [];
+  const slow = (ms: number) => async (timeoutMs: number) => {
+    budgets.push(timeoutMs);
+    setSystemTime(Date.now() + Math.min(ms, timeoutMs));
+    if (ms > timeoutMs) throw new Error("still running");
+    return { fiveHour: 1, week: 2 };
+  };
+  assert.deepEqual(await readQuota(slow(20_000), policy), { fiveHour: 1, week: 2 });
+  assert.equal(causeOf(await readQuota(slow(60_000), policy).catch(error => error)), "délai dépassé");
+  assert.deepEqual(budgets, [25_000, 25_000]);
+  assert.equal(causeOf(await readQuota(async () => ({}), policy).catch(error => error)), "réseau ou serveur injoignable ?");
+  assert.equal(causeOf(await readQuota(async () => { throw new Error("?"); }, policy).catch(error => error)), "réponse inattendue");
 });
 
 test("a partial response preserves valid backup counters and cannot hide a new block", async () => {

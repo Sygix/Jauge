@@ -26,13 +26,19 @@ export interface Verdict {
 }
 
 export const claudeUsageArgs = [
-  "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+  "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
   "--setting-sources", "", "--strict-mcp-config",
   "--settings", '{"disableAllHooks":true,"fastMode":false}',
-  "--max-budget-usd", "0.000001", "/usage",
+  "--max-budget-usd", "0.000001",
 ];
 
+export const claudeUsageRequest = `${JSON.stringify({
+  type: "control_request", request_id: "jauge", request: { subtype: "get_usage", skip_behaviors: true },
+})}\n`;
+
 export const signOff = "Arrête le travail maintenant. N'utilise plus d'outil et ne lance aucune autre action. Réponds uniquement avec un bref état des lieux : ce qui a été fait, ce qui reste et comment reprendre.";
+
+const renewedMs = 90_000;
 
 interface ClaudeLimit {
   kind: string;
@@ -45,28 +51,28 @@ export function resetTime(value: number): number | undefined {
   return Number.isFinite(value) && value > 0 && value <= 8.64e15 ? value : undefined;
 }
 
-export function parseClaudeUsage(stdout: string): Usage {
+function claudeWindow(row: ClaudeLimit | undefined, now: number): { percent?: number; resetsAt?: number } {
+  const resetsAt = resetTime(Date.parse(row?.resets_at ?? ""));
+  if (resetsAt === undefined) return { percent: row?.percent };
+  const isRenewed = resetsAt <= now && now - resetsAt < renewedMs;
+  return isRenewed ? { percent: 0 } : { percent: row?.percent, resetsAt };
+}
+
+export function parseClaudeUsage(stdout: string, now = Date.now()): Usage {
   const records = stdout.trim().split("\n").map(line => JSON.parse(line));
-  const result = records.findLast(record => record.type === "result");
-  const report = records.find(record => record.usage_report)?.usage_report.rate_limits;
-  if (result?.subtype !== "success" || result.num_turns !== 0 || result.total_cost_usd !== 0 ||
-      !Array.isArray(report?.limits)) {
-    throw new Error("Claude n'a pas renvoyé un relevé de quota exploitable.");
-  }
-  const rows: ClaudeLimit[] = report.limits;
-  const fiveHour = rows.find(row => row.kind === "session");
-  const week = rows.find(row => row.kind === "weekly_all");
-  const resetsAt = { fiveHour: resetTime(Date.parse(fiveHour?.resets_at ?? "")), week: resetTime(Date.parse(week?.resets_at ?? "")) };
+  const reply = records.find(record => record.type === "control_response")?.response;
+  if (reply?.subtype !== "success") throw new Error("Claude n'a pas renvoyé un relevé de quota exploitable.");
+  const report = reply.response?.rate_limits;
+  const rows: ClaudeLimit[] = report?.limits ?? [];
+  const fiveHour = claudeWindow(rows.find(row => row.kind === "session"), now);
+  const week = claudeWindow(rows.find(row => row.kind === "weekly_all"), now);
   return {
-    fiveHour: fiveHour?.percent,
-    week: week?.percent,
-    ...(resetsAt.fiveHour || resetsAt.week ? { resetsAt } : {}),
+    fiveHour: fiveHour.percent,
+    week: week.percent,
+    ...(fiveHour.resetsAt || week.resetsAt ? { resetsAt: { fiveHour: fiveHour.resetsAt, week: week.resetsAt } } : {}),
     models: rows.filter(row => row.kind === "weekly_scoped")
-      .map(row => {
-        const resetsAt = resetTime(Date.parse(row.resets_at ?? ""));
-        return { name: row.scope?.model?.display_name, percent: row.percent, ...(resetsAt ? { resetsAt } : {}) };
-      }),
-    credits: report.extra_usage?.is_enabled,
+      .map(row => ({ name: row.scope?.model?.display_name, ...claudeWindow(row, now) })),
+    credits: report?.extra_usage?.is_enabled,
   };
 }
 

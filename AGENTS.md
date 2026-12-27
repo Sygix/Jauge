@@ -28,6 +28,8 @@ UI languages: English (fallback), French, German, Spanish and Italian; follows t
 - Always start Bun with `--no-env-file --config=/dev/null`: hooks run in the user's project, whose `bunfig.toml` could run code
 - No comments in code
 - A counter that cannot be read must block, unless a reading under five minutes old can stand in for it
+- Read Claude quotas with the `get_usage` control request and `skip_behaviors`, never with `/usage`: that command scans every recent transcript before it answers. The request is experimental: check it when updating the Claude Code version in `test.yml`
+- One reading, retry included, stays under 25 seconds: Codex kills the hooks after 40
 - Checks from `cli/`: `bun --no-env-file --config=/dev/null install --frozen-lockfile`, `bun --no-env-file --config=/dev/null run check`, `bun --no-env-file --config=/dev/null run check:claude`. Bun tests use `.spec.ts`; the Claude Code test runner owns `.test.ts`
 - The agent tool may set or lower a threshold, never raise one or turn Jauge off
 - Never read, store or log a token: sign-in belongs to the official CLIs. If Jauge ever needs its own credential, it goes in the system keyring, never in a file or in plugin storage

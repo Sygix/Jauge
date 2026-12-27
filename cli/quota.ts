@@ -4,7 +4,18 @@ import type { Report, Usage } from "./usage.ts";
 
 export class GuardError extends Error {}
 
+export class ReadError extends Error {
+  last?: Report;
+
+  constructor(cause: unknown, last?: Report) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.last = last;
+  }
+}
+
 const maxAgeMs = 5 * 60_000;
+const readBudgetMs = 25_000;
+const minAttemptMs = 1000;
 
 export function currentWindows(usage: Usage, now = Date.now()): Usage {
   const { resetsAt, models } = usage;
@@ -51,18 +62,30 @@ export function reconcile(usage: Usage, previous: Report | undefined, now: numbe
   return mixed;
 }
 
-export async function readQuota(read: () => Promise<Usage>, policy?: Policy): Promise<Usage> {
+export async function readQuota(read: (timeoutMs: number) => Promise<Usage>, policy?: Policy): Promise<Usage> {
+  const deadline = Date.now() + readBudgetMs;
   let partial: Usage | undefined;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  let failure: unknown;
+  for (let attempt = 0; attempt < 2 && deadline - Date.now() >= minAttemptMs; attempt++) {
     try {
-      const usage = currentWindows(await read());
+      const usage = currentWindows(await read(deadline - Date.now()));
       if (hasCounters(usage, policy)) return usage;
       if (isKnown(usage.fiveHour) || isKnown(usage.week)) partial = usage;
+      failure = Object.assign(new Error("Aucun compteur de quota disponible."), { code: "NO_COUNTER" });
     } catch (error) {
       if (error instanceof GuardError || (error as { code?: string })?.code === "ENOENT") throw error;
-      if (attempt && !partial) throw error;
+      failure = error;
     }
   }
   if (partial) return partial;
-  throw new Error("Aucun compteur de quota disponible.");
+  throw deadline - Date.now() < minAttemptMs ? Object.assign(new Error("Délai dépassé."), { killed: true }) : failure;
+}
+
+export function causeOf(error: unknown): string {
+  const source = error instanceof ReadError ? error.cause : error;
+  const { code, killed } = (source ?? {}) as { code?: unknown; killed?: boolean };
+  return killed ? "délai dépassé"
+    : code === "ENOENT" ? "commande claude ou codex introuvable"
+    : code === "NO_COUNTER" ? "réseau ou serveur injoignable ?"
+    : "réponse inattendue";
 }

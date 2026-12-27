@@ -9,10 +9,10 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { activeStatus, dateLocale, unreadableStatus, unreadableStop } from "./display.ts";
 import { describe } from "./policy.ts";
-import { currentWindows, fallback, GuardError, hasCounters, readQuota, recentUsage, reconcile } from "./quota.ts";
+import { causeOf, currentWindows, fallback, GuardError, hasCounters, readQuota, ReadError, recentUsage, reconcile } from "./quota.ts";
 import { claudeAccount } from "./resume.ts";
 import type { Policy } from "./policy.ts";
-import { claudeUsageArgs, parseClaudeUsage, resetTime } from "./usage.ts";
+import { claudeUsageArgs, claudeUsageRequest, parseClaudeUsage, resetTime } from "./usage.ts";
 import type { Report, Usage } from "./usage.ts";
 
 const exec = promisify(execFile);
@@ -20,16 +20,7 @@ const localCodex = fileURLToPath(new URL("./node_modules/.bin/codex", import.met
 export const codexCommand = existsSync(localCodex) ? localCodex : "codex";
 export const localDateLocale = dateLocale(process.env.LC_ALL, process.env.LC_TIME, process.env.LANG);
 
-export { GuardError };
-
-class ReadError extends Error {
-  last?: Report;
-
-  constructor(cause: unknown, last?: Report) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
-    this.last = last;
-  }
-}
+export { causeOf, GuardError };
 
 export async function withRecentFallback(name: string, read: () => Promise<Usage>, freshMs = 0, policy?: Policy): Promise<Usage> {
   const directory = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "jauge");
@@ -58,7 +49,7 @@ export async function withRecentFallback(name: string, read: () => Promise<Usage
 
 export function claudeUsage(configDir?: string, policy?: Policy): Promise<Usage> {
   const account = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? "";
-  return withRecentFallback(`claude:${account}`, () => readQuota(() => readClaude(configDir), policy), 0, policy);
+  return withRecentFallback(`claude:${account}`, () => readQuota(timeoutMs => readClaude(timeoutMs, configDir), policy), 0, policy);
 }
 
 export async function claudeAccountAt(configDir?: string): Promise<string | undefined> {
@@ -69,15 +60,15 @@ export async function claudeAccountAt(configDir?: string): Promise<string | unde
   return claudeAccount(stdout);
 }
 
-async function readClaude(configDir?: string): Promise<Usage> {
+async function readClaude(timeout: number, configDir?: string): Promise<Usage> {
   const reading = exec("claude", claudeUsageArgs, {
     cwd: tmpdir(),
     env: { ...process.env, ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}) },
-    timeout: 10_000,
+    timeout,
     maxBuffer: 2 * 1024 * 1024,
   });
   reading.child.stdin?.on("error", () => {});
-  reading.child.stdin?.end();
+  reading.child.stdin?.end(claudeUsageRequest);
   return parseClaudeUsage((await reading).stdout);
 }
 
@@ -87,7 +78,7 @@ export function codexUsage(freshMs?: number, policy?: Policy): Promise<Usage> {
 
 export type CodexCall = (method: string, params: object) => Promise<any>;
 
-async function withCodexServer<T>(use: (call: CodexCall) => Promise<T>, transport = ["--listen", "stdio://"]): Promise<T> {
+async function withCodexServer<T>(use: (call: CodexCall) => Promise<T>, transport: string[], timeoutMs = 12_000): Promise<T> {
   const child = spawn(codexCommand, ["app-server", ...transport], {
     cwd: tmpdir(),
     stdio: ["pipe", "pipe", "ignore"],
@@ -104,7 +95,7 @@ async function withCodexServer<T>(use: (call: CodexCall) => Promise<T>, transpor
   });
   const failure = new Promise<never>((_, reject) => {
     deadline = setTimeout(
-      () => reject(Object.assign(new Error("Codex n'a pas répondu."), { killed: true })), 12_000);
+      () => reject(Object.assign(new Error("Codex n'a pas répondu."), { killed: true })), timeoutMs);
     child.once("error", reject);
     child.once("exit", () => reject(new Error("Codex app-server s'est arrêté.")));
     child.stdin.on("error", reject);
@@ -169,7 +160,7 @@ export async function readCodexUsage(call: CodexCall): Promise<Usage> {
 }
 
 export function readCodex(policy?: Policy): Promise<Usage> {
-  return readQuota(() => withCodexServer(readCodexUsage), policy);
+  return readQuota(timeoutMs => withCodexServer(readCodexUsage, ["--listen", "stdio://"], timeoutMs), policy);
 }
 
 export async function usageStatus(read: () => Promise<Usage>, policy: Policy, includeUTC = false): Promise<string> {
@@ -184,14 +175,6 @@ export async function usageStatus(read: () => Promise<Usage>, policy: Policy, in
 
 function lastReport(error: unknown): Report | undefined {
   return error instanceof ReadError ? error.last : undefined;
-}
-
-export function causeOf(error: unknown): string {
-  const source = error instanceof ReadError ? error.cause : error;
-  const { code, killed } = (source ?? {}) as { code?: unknown; killed?: boolean };
-  return killed ? "délai dépassé"
-    : code === "ENOENT" ? "commande claude ou codex introuvable"
-    : "réponse inattendue";
 }
 
 export function unavailable(error: unknown, policy: Policy): string {

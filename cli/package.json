@@ -1,6 +1,6 @@
 {
   "name": "jauge",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Usage thresholds for Claude Code, OpenCode and Codex CLI sessions",
   "license": "AGPL-3.0-or-later",

@@ -282,12 +282,12 @@ You cannot check that the user approved the Codex hooks.
 | | Claude Code | Codex CLI | OpenCode |
 | --- | --- | --- | --- |
 | Checked before | Every model request and compaction | Prompts, supported tools, new subagents and compaction; also after tools | Every model step and compaction |
-| Usage comes from | The session's last response and `/usage` | The local Codex server | The local Codex server, or `/usage` for Claude Agent |
-| Routine reads | `/usage` every minute | Every 30 seconds | At each check |
+| Usage comes from | The session's last response and the local `claude` command | The local Codex server | The local Codex server, or the local `claude` command for Claude Agent |
+| Routine reads | `claude` every minute | Every 30 seconds | At each check |
 
-Reading usage runs no model turn.
+Reading usage runs no model turn. Jauge asks `claude` for the quotas alone: typing `/usage` also scans every transcript of the last seven days, which can take minutes after a restart. `claude` can reuse its own reading for up to a minute. A window that ended less than 90 seconds ago in that reading counts as empty.
 
-Activation, retries and checks after a pause can read sooner. If a read fails, a counter can serve as a backup while it is under five minutes old and its window has not reset. A missing required counter blocks new calls. Automatic continuation requires a fresh reading. `off` always lifts the block.
+Activation, retries and checks after a pause can read sooner. A read can take up to 25 seconds, retry included. If it fails, a counter can serve as a backup while it is under five minutes old and its window has not reset. A missing required counter blocks new calls. Automatic continuation requires a fresh reading. `off` always lifts the block.
 
 A weekly limit that covers a single Claude model only stops requests to that model.
 

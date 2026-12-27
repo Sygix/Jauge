@@ -9,7 +9,6 @@ import { assess, signOff } from "../usage.ts";
 import type { Usage, Verdict } from "../usage.ts";
 import { currentUsage } from "./claude.ts";
 
-const readFailure = "réseau ou serveur injoignable ?";
 const failed = "Jauge : contrôle des quotas en erreur, travail bloqué. /jauge off pour désactiver.";
 
 const warnedTurns = new Set<string>();
@@ -67,13 +66,13 @@ async function check($: EngineInterface, model?: string, turnId?: string): Promi
   const turn = turnId ? turns.get(turnId) : undefined;
   const policy = await policyFor($);
   if (!policy) return {};
-  const { usage, isFresh, report } = await currentUsage($, policy);
+  const { usage, isFresh, report, cause } = await currentUsage($, policy);
   const verdict = assess(usage, policy, model);
   if (turn && model && verdict.blockers && !verdict.isMissing) {
     turn.candidate = { usage, policy, model, verdict };
   }
   return isFresh || !isUnreadable(usage, verdict) ? verdict
-    : { stop: unreadableStop(readFailure, report, policy, await $.clock.now()) };
+    : { stop: unreadableStop(cause, report, policy, await $.clock.now()) };
 }
 
 async function account($: EngineInterface): Promise<string | undefined> {
@@ -134,9 +133,9 @@ function isUnreadable(usage: Usage, verdict: Verdict): boolean {
 }
 
 async function status($: EngineInterface, policy: Policy, dates: DateDisplay, mode: "check" | "activate" = "check"): Promise<string> {
-  const { usage, isFresh, report } = await currentUsage($, policy, mode);
+  const { usage, isFresh, report, cause } = await currentUsage($, policy, mode);
   return isFresh || !isUnreadable(usage, assess(usage, policy)) ? activeStatus(usage, policy, dates)
-    : unreadableStatus(readFailure, report, policy, await $.clock.now(), dates);
+    : unreadableStatus(cause, report, policy, await $.clock.now(), dates);
 }
 
 async function warn($: EngineInterface, turnId: string, model: string, agentId?: string): Promise<void> {
